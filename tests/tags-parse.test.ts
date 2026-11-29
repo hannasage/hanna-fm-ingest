@@ -16,6 +16,15 @@ describe("normalizeTag", () => {
     ["  INDIE \t\n  Rock ", "indie rock"],
     ["post-punk", "post-punk"],
     ["R&B", "r&b"],
+    // A composed and a decomposed accent are one tag.
+    ["cafe\u0301", "caf\u00e9"],
+    ["CAFE\u0301", "caf\u00e9"],
+    ["caf\u00e9", "caf\u00e9"],
+    // A lone surrogate half is dropped. A pair is a real character and stays.
+    ["ro\ud800ck", "rock"],
+    ["ro\udc00ck", "rock"],
+    ["\ud83c\udfb8 rock", "\ud83c\udfb8 rock"],
+    ["\u3000rock\u00a0", "rock"],
     ["Électro", "électro"],
     ["ro\u0000ck", "rock"],
     ["", ""],
@@ -89,34 +98,56 @@ describe("parseArtistTags", () => {
     expect(parsed.at(-1)?.count).toBe(21);
   });
 
+  it("clamps the votes of merged spellings, so the sum cannot overflow a database integer", () => {
+    const parsed = parseArtistTags(body([{ name: "Rock", count: 1e9 }, { name: "rock ", count: 1e9 }, { name: " ROCK", count: 1e9 }]));
+    expect(parsed).toEqual([{ name: "rock", count: 1e9, genre: false }]);
+    expect(parsed[0]!.count).toBeLessThan(2 ** 31);
+  });
+
+  it("merges a composed and a decomposed spelling of one name into one tag", () => {
+    const parsed = parseArtistTags(body([{ name: "Caf\u00e9", count: 2 }, { name: "cafe\u0301", count: 3 }]));
+    expect(parsed).toEqual([{ name: "caf\u00e9", count: 5, genre: false }]);
+  });
+
+  it("drops a lone surrogate from a name, so the database never gets text it cannot hold", () => {
+    const parsed = parseArtistTags(body([{ name: "ro\ud800ck", count: 1 }]));
+    expect(parsed.map((tag) => tag.name)).toEqual(["rock"]);
+    expect(JSON.parse(JSON.stringify(parsed))[0].name).toBe("rock");
+  });
+
   it("reads an artist with no tags as an empty list", () => {
     expect(parseArtistTags(body([]))).toEqual([]);
   });
 
-  it("reads an answer that has only one of the two lists", () => {
+  it("reads an answer that has only one of the two lists, or neither, as the other list or an empty one", () => {
     expect(parseArtistTags({ id: id(1), tags: [{ name: "rock", count: 1 }] })).toEqual([{ name: "rock", count: 1, genre: false }]);
     expect(parseArtistTags({ id: id(1), genres: [{ name: "rock", count: 1 }] })).toEqual([{ name: "rock", count: 1, genre: true }]);
+    expect(parseArtistTags({ id: id(1), name: "SYNTH Artist" })).toEqual([]);
   });
 
   it.each([
     ["null", null],
     ["a list", []],
     ["text", "tags"],
-    ["an object with neither list", { id: id(1), name: "SYNTH Artist" }],
-    ["tags that are not a list", { tags: { rock: 1 } }],
-    ["a tag that is not an object", { tags: ["rock"] }],
-    ["a tag with no name", { tags: [{ count: 1 }] }],
-    ["a tag with a name that is not text", { tags: [{ name: 7, count: 1 }] }],
-    ["a tag with no count", { tags: [{ name: "rock" }] }],
-    ["a tag with a count that is not a number", { tags: [{ name: "rock", count: "many" }] }],
-    ["a genre that is not an object", { genres: [null] }],
+    ["an object with no id, such as an error body", { error: "Not Found" }],
+    ["an object whose id is not a UUID", { id: "x", tags: [] }],
+    ["tags that are not a list", { id: id(1), tags: { rock: 1 } }],
+    ["genres that are not a list", { id: id(1), genres: "rock" }],
+    ["a tag that is not an object", { id: id(1), tags: ["rock"] }],
+    ["a tag with no name", { id: id(1), tags: [{ count: 1 }] }],
+    ["a tag with a name that is not text", { id: id(1), tags: [{ name: 7, count: 1 }] }],
+    ["a tag with no count", { id: id(1), tags: [{ name: "rock" }] }],
+    ["a tag with a count that is not a number", { id: id(1), tags: [{ name: "rock", count: "many" }] }],
+    ["a tag with a count that is not a whole number", { id: id(1), tags: [{ name: "rock", count: 1.5 }] }],
+    ["a tag with a count above a billion", { id: id(1), tags: [{ name: "rock", count: 1e9 + 1 }] }],
+    ["a genre that is not an object", { id: id(1), genres: [null] }],
   ])("throws a UserError on %s, so nothing is stored for the answer", (_label, value) => {
     expect(() => parseArtistTags(value)).toThrow(UserError);
   });
 
   it("never puts the answer's text in the error", () => {
     try {
-      parseArtistTags({ tags: [{ name: "SECRET-NAME", count: "x" }] });
+      parseArtistTags({ id: id(1), tags: [{ name: "SECRET-NAME", count: "x" }] });
       expect.unreachable();
     } catch (error) {
       expect((error as Error).message).not.toContain("SECRET-NAME");

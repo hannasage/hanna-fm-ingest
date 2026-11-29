@@ -23,6 +23,7 @@ export type FetchState = {
   fetched_at: string | null;
   last_attempt_at: string;
   failures: number;
+  failure_kind: string | null;
 };
 
 /**
@@ -58,7 +59,7 @@ export async function loadFetchStates(client: SupabaseClient, source: string): P
   for (;;) {
     const { data, error } = await client
       .from("artist_tag_fetches")
-      .select("artist_id, outcome, fetched_at, last_attempt_at, failures")
+      .select("artist_id, outcome, fetched_at, last_attempt_at, failures, failure_kind")
       .eq("source", source)
       .gt("artist_id", after)
       .order("artist_id")
@@ -76,8 +77,10 @@ export async function loadFetchStates(client: SupabaseClient, source: string): P
  * Stores the tags of one artist, then the record that the fetch worked. The record goes last, so a run that stops
  * half way leaves the artist due, and the next run does the whole job again. Every step can be repeated.
  *
- * `at` is the fetch time. It stamps every row this call writes, and a row of this artist and source with an older
- * stamp is a tag the answer no longer lists, so it is deleted. A tag's own row in `tags` is never deleted here.
+ * `at` is the fetch time. It stamps every row this call writes, and a row of this artist and source with any other
+ * stamp is a tag the answer no longer lists, so it is deleted. "Any other", not "older": a clock that ran fast on an
+ * earlier run must not keep a tag alive. Only one run works at a time (see job-lock.ts), so no other stamp is
+ * from a run in progress. A tag's own row in `tags` is never deleted here.
  * Returns how many tags the artist now holds.
  */
 export async function storeTags(client: SupabaseClient, artistId: number, source: string, tags: ArtistTag[], at: string): Promise<number> {
@@ -97,7 +100,7 @@ export async function storeTags(client: SupabaseClient, artistId: number, source
     if (linked.error) throw refused("a batch of artist tags", linked.error);
   }
 
-  const stale = await client.from("artist_tags").delete().eq("artist_id", artistId).eq("source", source).lt("fetched_at", at);
+  const stale = await client.from("artist_tags").delete().eq("artist_id", artistId).eq("source", source).neq("fetched_at", at);
   if (stale.error) throw refused("a delete of old artist tags", stale.error);
 
   const record = await client

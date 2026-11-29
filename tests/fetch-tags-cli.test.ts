@@ -101,15 +101,15 @@ describe("fetch-tags", () => {
     for (const gap of server.gaps()) expect(gap).toBeGreaterThanOrEqual(MB_MIN_INTERVAL_MS);
   });
 
-  it("exits 1 when a fetch failed, says so, and the next run retries it and exits 0", async () => {
+  it("exits 1 when MusicBrainz was unavailable for an artist, says so, and the next run retries it and exits 0", async () => {
     await addArtists(db, [A, B]);
-    const down = await fake((request) => (request.path.endsWith(A.mbid) ? { status: 404 } : good(request)));
+    const down = await fake((request) => (request.path.endsWith(A.mbid) ? { status: 503, headers: { "retry-after": "0" } } : good(request)));
 
     const first = await fetchTags(down);
 
     expect(first.status).toBe(1);
-    expect(counts(first.stdout)).toMatchObject({ fetched: 1, failed: 1 });
-    expect(first.stderr).toMatch(/1 artist.* failed/);
+    expect(counts(first.stdout)).toMatchObject({ fetched: 1, failed: 1, refused: 0 });
+    expect(first.stderr).toMatch(/1 artists failed to fetch because MusicBrainz was unavailable/);
     expect(await lockedUntil()).toBeNull();
 
     const up = await fake(good);
@@ -119,6 +119,23 @@ describe("fetch-tags", () => {
     expect(counts(second.stdout)).toMatchObject({ due: 1, fetched: 1, failed: 0, fresh: 1 });
     expect(up.seen).toHaveLength(1);
     expect(up.seen[0]?.path).toBe(`/ws/2/artist/${A.mbid}`);
+  }, 120_000);
+
+  it("exits 0 when MusicBrainz refused an artist, says so, and leaves that artist waiting on the next run", async () => {
+    await addArtists(db, [A, B]);
+    const refusing = await fake((request) => (request.path.endsWith(A.mbid) ? { status: 404 } : good(request)));
+
+    const first = await fetchTags(refusing);
+
+    expect(first.status, first.output).toBe(0);
+    expect(counts(first.stdout)).toMatchObject({ fetched: 1, failed: 1, refused: 1 });
+    expect(first.stderr).toMatch(/1 artists were refused/);
+
+    const second = await fetchTags(refusing);
+
+    expect(second.status, second.output).toBe(0);
+    expect(counts(second.stdout)).toMatchObject({ fresh: 1, waiting: 1, due: 0, requests: 0 });
+    expect(refusing.seen).toHaveLength(2);
   });
 
   it("stops after enough failures in a row, prints the partial counts on stderr, and frees the lock", async () => {

@@ -11,20 +11,24 @@ import {
 import { loadFetchStates, loadTagTargets, recordTagFailure, storeTags, type FetchState, type TagTarget } from "./tag-store.ts";
 
 /**
- * Every count is of artists that hold a MusicBrainz ID, except the last three.
- * `artists` is `fresh` plus `due`. Each due artist lands in exactly one of fetched, failed or remaining.
+ * Every count is of artists, except the last three.
+ * `artists` is `fresh` plus `waiting` plus `due`. Each due artist lands in exactly one of fetched, failed or remaining.
  */
 export type TagCounts = {
   /** Artists that hold a MusicBrainz ID. */
   artists: number;
-  /** Artists fetched within the last 90 days, so not asked for. */
+  /** Artists with a good fetch within the last 90 days, so not asked for. */
   fresh: number;
-  /** Artists never fetched, whose last fetch failed, or whose last good fetch is over 90 days old. */
+  /** Artists whose last fetch was refused or unreadable and whose wait (2 days, doubling, at most 90) is not over. */
+  waiting: number;
+  /** Artists never fetched, whose last fetch failed and whose wait is over, or whose last good fetch is over 90 days old. */
   due: number;
   /** Due artists whose tags were stored this run. An artist with no tags counts: its record is stored. */
   fetched: number;
-  /** Due artists whose fetch failed this run. Each is recorded and tried again next run. */
+  /** Due artists whose fetch failed this run. Each is recorded. */
   failed: number;
+  /** Of `failed`, the artists MusicBrainz refused (a 4xx) or answered in a shape this command cannot read. They wait before the next try, and do not make the command exit 1. */
+  refused: number;
   /** Due artists this run did not reach: the run stopped, or reached its --limit. */
   remaining: number;
   /** Tags written, over all artists fetched this run. */
@@ -36,7 +40,7 @@ export type TagCounts = {
 };
 
 export function emptyTagCounts(): TagCounts {
-  return { artists: 0, fresh: 0, due: 0, fetched: 0, failed: 0, remaining: 0, tags_stored: 0, requests: 0, cache_hits: 0 };
+  return { artists: 0, fresh: 0, waiting: 0, due: 0, fetched: 0, failed: 0, refused: 0, remaining: 0, tags_stored: 0, requests: 0, cache_hits: 0 };
 }
 
 /** Counts only. No artist, tag or ID and no response text ever goes in this report. */
@@ -44,9 +48,11 @@ export function formatTagReport(counts: TagCounts, options: { partial?: boolean 
   return [
     `artists: ${counts.artists}`,
     `fresh: ${counts.fresh}`,
+    `waiting: ${counts.waiting}`,
     `due: ${counts.due}`,
     `fetched: ${counts.fetched}`,
     `failed: ${counts.failed}`,
+    `refused: ${counts.refused}`,
     `remaining: ${counts.remaining}`,
     `tags_stored: ${counts.tags_stored}`,
     `requests: ${counts.requests}`,
@@ -67,10 +73,44 @@ export type FetchTagsOptions = {
   heartbeat?: () => Promise<void>;
 };
 
-/** An artist is due when it was never fetched, its last fetch failed, or its last good fetch is over TAGS_MAX_AGE_MS old. */
-function isDue(state: FetchState | undefined, nowMs: number): boolean {
-  if (state === undefined || state.outcome === "failed" || state.fetched_at === null) return true;
-  return nowMs - new Date(state.fetched_at).getTime() > TAGS_MAX_AGE_MS;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * A failure kind that is the artist's own problem, not MusicBrainz's: a refusal (any 3xx or 4xx status except 429, which
+ * is a busy server) or an answer that cannot be read. Trying again at once changes nothing, so these wait.
+ */
+export function isRefusal(kind: string | null): boolean {
+  if (kind === null) return false;
+  if (kind === "bad_shape" || kind === "too_large") return true;
+  const match = /^http_([34]\d\d)$/.exec(kind);
+  return match !== null && match[1] !== "429";
+}
+
+/** How long a refused artist waits after its `failures`th failure: 2 days, doubling, never more than TAGS_MAX_AGE_MS. */
+export function refusalWaitMs(failures: number): number {
+  return Math.min(2 ** Math.min(failures, 30) * DAY_MS, TAGS_MAX_AGE_MS);
+}
+
+type Standing = "fresh" | "waiting" | "due";
+
+/**
+ * Where an artist stands. Never fetched: due. A good fetch: fresh until it is over TAGS_MAX_AGE_MS old. A failed fetch:
+ * due on the next run when MusicBrainz was at fault (it may be back), and after a wait that doubles with each failure
+ * when the artist was refused or its answer could not be read.
+ */
+function standing(state: FetchState | undefined, nowMs: number): Standing {
+  if (state === undefined) return "due";
+  if (state.outcome === "failed") {
+    if (!isRefusal(state.failure_kind)) return "due";
+    return nowMs - new Date(state.last_attempt_at).getTime() >= refusalWaitMs(state.failures) ? "due" : "waiting";
+  }
+  if (state.fetched_at === null) return "due";
+  return nowMs - new Date(state.fetched_at).getTime() > TAGS_MAX_AGE_MS ? "due" : "fresh";
+}
+
+/** A refetch of an artist that has had a good fetch must not be served from the cache, whatever the cache's age. */
+function isRefetch(state: FetchState | undefined): boolean {
+  return state !== undefined && state.fetched_at !== null;
 }
 
 /**
@@ -79,13 +119,16 @@ function isDue(state: FetchState | undefined, nowMs: number): boolean {
  * the retries that `resolve-items` uses. Callers hold the same lock as `resolve-items`, so the two never run at once.
  *
  * An artist is fetched once, and again when its last good fetch is over 90 days old. A failed fetch is recorded, with a
- * fixed word for its kind, and the artist is due again on the next run: nothing is dropped, and a failed refetch keeps
- * the tags already stored. Artists never tried come first, then the ones whose last attempt is oldest, so an artist
- * that always fails cannot keep the others from being reached.
+ * fixed word for its kind: nothing is dropped, and a failed refetch keeps the tags already stored. When MusicBrainz was
+ * at fault (busy, down, no answer) the artist is due again on the next run. When it refused the artist or sent an answer
+ * that cannot be read, the artist waits 2 days, doubling with each failure up to 90, so one bad artist is not asked for on
+ * every run. A refetch skips the cache, so a long cache can never stamp old tags as new. Artists never tried come first,
+ * then the ones whose last attempt is oldest.
  *
- * The run stops, with a UserError, on a 401 or 403, a lost lock, an answer in the wrong shape, and after
- * RESOLVE_MAX_CONSECUTIVE_UNAVAILABLE artists in a row that MusicBrainz could not answer, or
- * RESOLVE_MAX_CONSECUTIVE_REFUSED that it refused. The counts are filled in as the run goes, so they are true when it stops.
+ * The run stops, with a UserError, on a 401 or 403, a lost lock, and after RESOLVE_MAX_CONSECUTIVE_UNAVAILABLE artists in
+ * a row that MusicBrainz could not answer, or RESOLVE_MAX_CONSECUTIVE_REFUSED that it refused or answered unreadably.
+ * The two kinds reset each other, so only an unbroken run of one kind stops it. The counts are filled in as the run goes,
+ * so they are true when it stops.
  */
 export async function fetchArtistTags(
   client: SupabaseClient,
@@ -97,14 +140,16 @@ export async function fetchArtistTags(
   const states = await loadFetchStates(client, TAG_SOURCE);
 
   const nowMs = Date.now();
-  const due = targets.filter((target) => isDue(states.get(target.id), nowMs));
+  const stands = new Map(targets.map((target) => [target.id, standing(states.get(target.id), nowMs)]));
+  const due = targets.filter((target) => stands.get(target.id) === "due");
   const attempted = (target: TagTarget): string => states.get(target.id)?.last_attempt_at ?? "";
   // An empty string sorts before any time, so the artists never tried come first.
   due.sort((a, b) => (attempted(a) < attempted(b) ? -1 : attempted(a) > attempted(b) ? 1 : a.id - b.id));
 
   counts.artists = targets.length;
   counts.due = due.length;
-  counts.fresh = targets.length - due.length;
+  counts.fresh = targets.filter((target) => stands.get(target.id) === "fresh").length;
+  counts.waiting = targets.length - due.length - counts.fresh;
   const planned = options.limit === undefined ? due.length : Math.min(due.length, options.limit);
 
   const kinds = new Set<string>();
@@ -118,13 +163,15 @@ export async function fetchArtistTags(
       processed += 1;
       await options.heartbeat?.();
 
-      const result = await musicbrainz.artistTags(target.mbid);
+      const result = await musicbrainz.artistTags(target.mbid, { refresh: isRefetch(states.get(target.id)) });
       const at = new Date().toISOString();
 
       if (result.outcome === "unavailable") {
         await recordTagFailure(client, target.id, TAG_SOURCE, result.kind, states.get(target.id), at);
         counts.failed += 1;
+        // Two kinds of failure take turns without either running on in a row, so each resets the other.
         unavailableInARow += 1;
+        refusedInARow = 0;
         if (!kinds.has(result.kind)) {
           kinds.add(result.kind);
           options.onUnavailableKind?.(result.kind);
@@ -134,15 +181,18 @@ export async function fetchArtistTags(
             `MusicBrainz could not answer ${unavailableInARow} lookups in a row, so the run stopped. Tags already stored are kept. Run the command again later.`,
           );
         }
-      } else if (result.outcome === "rejected") {
-        // A refusal of this artist (a 404, say) is its own problem, but many in a row mean the address or the request is wrong.
-        await recordTagFailure(client, target.id, TAG_SOURCE, `http_${result.status}`, states.get(target.id), at);
+      } else if (result.outcome === "rejected" || result.outcome === "bad_shape") {
+        // A refusal of this artist (a 404, say), or an answer that cannot be read, is its own problem: it is recorded and
+        // the artist waits. But many in a row mean the address or the request is wrong, so the run stops.
+        const kind = result.outcome === "rejected" ? `http_${result.status}` : result.kind;
+        await recordTagFailure(client, target.id, TAG_SOURCE, kind, states.get(target.id), at);
         counts.failed += 1;
+        counts.refused += 1;
         unavailableInARow = 0;
         refusedInARow += 1;
         if (refusedInARow >= RESOLVE_MAX_CONSECUTIVE_REFUSED) {
           throw new UserError(
-            `MusicBrainz refused ${refusedInARow} lookups in a row, so the run stopped. Check MB_API_BASE and MB_USER_AGENT. Tags already stored are kept.`,
+            `MusicBrainz refused or sent an unreadable answer for ${refusedInARow} lookups in a row, so the run stopped. Check MB_API_BASE and MB_USER_AGENT. Tags already stored are kept.`,
           );
         }
       } else {

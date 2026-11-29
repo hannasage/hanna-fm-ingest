@@ -6,18 +6,24 @@ import { TAG_MAX_LENGTH, TAGS_MAX_PER_ARTIST } from "./settings.ts";
 export type ArtistTag = { name: string; count: number; genre: boolean };
 
 const WRONG_SHAPE = "MusicBrainz sent an answer in a shape this command does not know. Nothing was stored for it.";
-/** A vote count above this is not believable, and would overflow the database's whole number column when added up. */
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** A vote count above this is not believable. A sum of merged spellings stops here, so it can never overflow the database's whole number column. */
 const MAX_VOTES = 1_000_000_000;
 
 const WRONG_CACHE = "A cached MusicBrainz answer is not in the shape this command stores.";
 
+/** A surrogate half with no partner. It is not a character, and the database cannot hold it. */
+const LONE_SURROGATE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
+
 /**
- * The name a tag is stored under: lower case, trimmed, and every run of white space made one space.
- * Accents and punctuation stay, so `r&b` and `post-punk` keep their spelling. The site repository's validator
- * applies the same rule to the names in `config/genre-families.json`.
+ * The name a tag is stored under: NUL characters and lone surrogates dropped, lower case, composed accents (Unicode
+ * NFC, so `e` plus an accent mark and the single accented letter are one tag), every run of white space made one
+ * space, trimmed. Accents and punctuation stay, so `r&b` and `post-punk` keep their spelling. The site repository's
+ * validator applies the same rule to the names in `config/genre-families.json`.
  */
 export function normalizeTag(name: string): string {
-  return stripNul(name).toLowerCase().replace(/\s+/g, " ").trim();
+  return stripNul(name).replace(LONE_SURROGATE, "").toLowerCase().normalize("NFC").replace(/\s+/g, " ").trim();
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -34,18 +40,22 @@ function readEntry(entry: unknown): { name: string; count: number } {
 
 /**
  * Reads an artist lookup made with `inc=tags+genres`: its `tags` list (free tags, each with the votes for it) and its
- * `genres` list (the tags MusicBrainz also lists as genres). At least one of the two must be a list, so a renamed key
- * is not read as an artist with no tags. An entry that is not `{ name, count }` throws a UserError.
+ * `genres` list (the tags MusicBrainz also lists as genres). The answer must be an object with the artist's `id`, so an
+ * error body is never read as an artist with no tags. A list that is missing is read as empty, and a list that is
+ * present but is not a list throws. An entry that is not `{ name, count }` with a whole count, and a count over a
+ * billion, throws a UserError.
  *
- * The names are normalized. Two spellings that become one name add their votes. A genre sets the `genre` flag, and
- * brings its own count only when the name is not among the tags. A name that is empty or longer than TAG_MAX_LENGTH,
- * and a tag with fewer than one vote, is left out. At most TAGS_MAX_PER_ARTIST are kept, the ones with the most
- * votes, so the result does not depend on the order of the answer.
+ * The names are normalized. Two spellings that become one name add their votes, up to MAX_VOTES. A genre sets the
+ * `genre` flag, and brings its own count only when the name is not among the tags. A name that is empty or longer than
+ * TAG_MAX_LENGTH, and a tag with fewer than one vote, is left out. At most TAGS_MAX_PER_ARTIST are kept, the ones with
+ * the most votes, so the result does not depend on the order of the answer.
+ *
+ * (Not checked against a live answer: MusicBrainz is documented to send both lists with `inc=tags+genres`. Reading a
+ * missing list as empty is the safe reading if it ever leaves one out.)
  */
 export function parseArtistTags(body: unknown): ArtistTag[] {
-  if (!isRecord(body)) throw new UserError(WRONG_SHAPE);
+  if (!isRecord(body) || typeof body.id !== "string" || !UUID.test(body.id)) throw new UserError(WRONG_SHAPE);
   const { tags, genres } = body;
-  if (!Array.isArray(tags) && !Array.isArray(genres)) throw new UserError(WRONG_SHAPE);
   if ((tags !== undefined && !Array.isArray(tags)) || (genres !== undefined && !Array.isArray(genres))) throw new UserError(WRONG_SHAPE);
 
   const found = new Map<string, ArtistTag>();
@@ -55,7 +65,7 @@ export function parseArtistTags(body: unknown): ArtistTag[] {
     const { name, count } = readEntry(entry);
     if (!keep(name, count)) continue;
     const have = found.get(name);
-    if (have) have.count += count;
+    if (have) have.count = Math.min(have.count + count, MAX_VOTES);
     else found.set(name, { name, count, genre: false });
   }
   for (const entry of (genres as unknown[] | undefined) ?? []) {

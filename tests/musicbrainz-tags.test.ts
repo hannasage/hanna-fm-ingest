@@ -89,8 +89,8 @@ describe("artistTags cache", () => {
   });
 
   it("does not cache an answer it could not read", async () => {
-    const { musicbrainz } = inProcess(db, () => ({ status: 200, body: { id: id(1) } }));
-    await expect(musicbrainz.artistTags(id(1))).rejects.toThrow(UserError);
+    const { musicbrainz } = inProcess(db, () => ({ status: 200, body: { id: id(1), tags: "rock" } }));
+    expect(await musicbrainz.artistTags(id(1))).toMatchObject({ outcome: "bad_shape" });
     const { data } = await db.from("mb_cache").select("*");
     expect(data).toEqual([]);
   });
@@ -100,6 +100,21 @@ describe("artistTags cache", () => {
     expect(await musicbrainz.artistTags(id(1))).toEqual({ outcome: "unavailable", kind: "http_503" });
     const { data } = await db.from("mb_cache").select("*");
     expect(data).toEqual([]);
+  });
+});
+
+describe("artistTags with refresh", () => {
+  it("skips the cache, asks MusicBrainz, and replaces the cached answer", async () => {
+    const { musicbrainz, calls } = inProcess(db, (_call, count) =>
+      count === 1 ? OK : { status: 200, body: answer.artistTags({ id: id(1), name: "SYNTH", tags: [{ name: "jazz", count: 2 }] }) },
+    );
+    await musicbrainz.artistTags(id(1));
+
+    const refreshed = await musicbrainz.artistTags(id(1), { refresh: true });
+
+    expect(calls).toHaveLength(2);
+    expect(refreshed).toEqual({ outcome: "ok", tags: [{ name: "jazz", count: 2, genre: false }], cached: false });
+    expect(await musicbrainz.artistTags(id(1))).toEqual({ outcome: "ok", tags: [{ name: "jazz", count: 2, genre: false }], cached: true });
   });
 });
 
@@ -168,10 +183,19 @@ describe("artistTags failures", () => {
     await expect(musicbrainz.artistTags(id(1))).rejects.toThrow(UserError);
   });
 
-  it("stops with a UserError on an answer that is not JSON, one that is too large, and one in the wrong shape", async () => {
-    await expect(inProcess(db, () => ({ status: 200, text: "<html>" })).musicbrainz.artistTags(id(1))).rejects.toThrow(UserError);
-    await expect(inProcess(db, () => ({ status: 200, text: "x".repeat(MB_MAX_RESPONSE_BYTES + 1) })).musicbrainz.artistTags(id(1))).rejects.toThrow(UserError);
-    await expect(inProcess(db, () => ({ status: 200, body: [] })).musicbrainz.artistTags(id(1))).rejects.toThrow(UserError);
+  it("reports an answer that is not JSON, one in the wrong shape, one that is too large, and an unexpected status as an answer it cannot read, never as a stop", async () => {
+    expect(await inProcess(db, () => ({ status: 200, text: "<html>" })).musicbrainz.artistTags(id(1))).toEqual({ outcome: "bad_shape", kind: "bad_shape" });
+    expect(await inProcess(db, () => ({ status: 200, body: [] })).musicbrainz.artistTags(id(1))).toEqual({ outcome: "bad_shape", kind: "bad_shape" });
+    expect(await inProcess(db, () => ({ status: 200, body: { error: "Not Found" } })).musicbrainz.artistTags(id(1))).toEqual({ outcome: "bad_shape", kind: "bad_shape" });
+    expect(await inProcess(db, () => ({ status: 200, text: "x".repeat(MB_MAX_RESPONSE_BYTES + 1) })).musicbrainz.artistTags(id(1))).toEqual({
+      outcome: "bad_shape",
+      kind: "too_large",
+    });
+    expect(await inProcess(db, () => ({ status: 302 })).musicbrainz.artistTags(id(1))).toEqual({ outcome: "rejected", status: 302 });
+  });
+
+  it("still stops a search on an answer it cannot read, as before", async () => {
+    await expect(inProcess(db, () => ({ status: 200, text: "<html>" })).musicbrainz.search("artist", "x", () => [])).rejects.toThrow(UserError);
   });
 
   it("holds the whole queue for a Retry-After, so the next lookup waits too", async () => {

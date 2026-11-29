@@ -1,3 +1,5 @@
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   formatFamiliesFile,
@@ -7,7 +9,7 @@ import {
   proposeFamilies,
   type FamiliesFile,
 } from "../src/families.ts";
-import { FAMILIES_DEFAULT_COUNT, FAMILIES_MIN_TAG_ARTISTS } from "../src/settings.ts";
+import { FAMILIES_DEFAULT_COUNT, FAMILIES_MIN_FAMILY_TAGS, FAMILIES_MIN_TAG_ARTISTS } from "../src/settings.ts";
 import { readTagFixture, useOf } from "./support/tag-fixture.ts";
 
 const fixture = readTagFixture();
@@ -159,6 +161,65 @@ describe("proposeFamilies options and edges", () => {
   });
 });
 
+describe("a family too small to stand alone", () => {
+  const ten = Array.from({ length: 10 }, (_, n) => n + 1);
+  const twenty = Array.from({ length: 10 }, (_, n) => n + 11);
+  /** Two big families of six tags each, and a pair of tags carried by three other artists. */
+  function withPair(extraOnArtists: number[]): Map<string, Set<number>> {
+    const use = new Map<string, Set<number>>();
+    ["a1", "a2", "a3", "a4", "a5", "a6"].forEach((tag, n) => use.set(tag, new Set(ten.filter((artist) => (artist + n) % 5 !== 0))));
+    ["b1", "b2", "b3", "b4", "b5", "b6"].forEach((tag, n) => use.set(tag, new Set(twenty.filter((artist) => (artist + n) % 5 !== 0))));
+    use.set("t1", new Set([30, 31, 32, ...extraOnArtists]));
+    use.set("t2", new Set([30, 31, 32]));
+    return use;
+  }
+
+  it("is merged into the family it shares artists with, and the rest are renumbered", () => {
+    expect(FAMILIES_MIN_FAMILY_TAGS).toBe(3);
+    // Artist 1 carries t1 as well as a-tags, so t1 and t2 have a home.
+    const use = withPair([1]);
+    use.get("t2")!.add(1);
+    const { file, report } = proposeFamilies(use, { count: 3 });
+
+    expect(file.families).toHaveLength(2);
+    expect(file.families.map((family) => family.slug)).toEqual(["family-01", "family-02"]);
+    const home = file.families.find((family) => family.tags.includes("a1"));
+    expect(home?.tags).toEqual(expect.arrayContaining(["t1", "t2"]));
+    expect(allTags(file).sort()).toEqual([...use.keys()].sort());
+    expect(report).toMatchObject({ families: 2, assigned: 14, unassigned: 0 });
+  });
+
+  it("is dropped, and its tags counted as unassigned, when it shares no artist with any other family", () => {
+    const { file, report } = proposeFamilies(withPair([]), { count: 3 });
+    expect(file.families).toHaveLength(2);
+    expect(allTags(file)).not.toContain("t1");
+    expect(allTags(file)).not.toContain("t2");
+    expect(report).toMatchObject({ families: 2, assigned: 12, unassigned: 2 });
+  });
+
+  it("stays when every family is small, so small data still gives families", () => {
+    const small = new Map([["a", new Set([1, 2])], ["b", new Set([3, 4])]]);
+    expect(proposeFamilies(small, { count: 2 }).file.families).toHaveLength(2);
+  });
+
+  it("can be turned off with a minimum of 1", () => {
+    expect(proposeFamilies(withPair([]), { count: 3, minFamilyTags: 1 }).file.families).toHaveLength(3);
+  });
+
+  it("gives the same bytes whatever order the data comes in", () => {
+    const first = formatFamiliesFile(proposeFamilies(withPair([1]), { count: 3 }).file);
+    for (const seed of [4, 5, 6]) expect(formatFamiliesFile(proposeFamilies(shuffled(withPair([1]), seed), { count: 3 }).file)).toBe(first);
+  });
+
+  it("leaves no family under the minimum on the seed data, when up to twice the usual number are asked for", () => {
+    const use = useOf(fixture);
+    for (const count of [15, 20, 30]) {
+      const { file } = proposeFamilies(use, { count });
+      for (const family of file.families) expect(family.tags.length, `count ${count}`).toBeGreaterThanOrEqual(FAMILIES_MIN_FAMILY_TAGS);
+    }
+  });
+});
+
 describe("formatFamiliesFile", () => {
   it("is JSON that reads back to the same file, ends with one newline, and has two-space indents", () => {
     const { file } = proposeFamilies(useOf(fixture), { count: 3 });
@@ -197,21 +258,27 @@ describe("placeholderColor", () => {
 });
 
 describe("problemsIn", () => {
-  const family = (overrides: Record<string, unknown> = {}) => ({ slug: "family-01", name: "Family 01", color: "#3a7bd5", tags: ["a"], ...overrides });
+  // The same cases run in the site repository, against its own validator. Keep the two copies identical.
+  const path = join(process.cwd(), "tests", "fixtures", "family-validation-cases.fixture.json");
+  const { cases } = JSON.parse(readFileSync(path, "utf8")) as { cases: { name: string; valid: boolean; value: unknown }[] };
 
-  it("accepts a good file", () => {
-    expect(problemsIn({ families: [family(), family({ slug: "family-02", tags: ["b"] })] })).toEqual([]);
+  it.each(cases.map((each) => [each.name, each] as const))("%s", (_name, each) => {
+    const problems = problemsIn(each.value);
+    if (each.valid) expect(problems).toEqual([]);
+    else expect(problems.length).toBeGreaterThan(0);
   });
 
-  it("rejects a repeated slug, a bad color and a tag in two families", () => {
-    expect(problemsIn({ families: [family(), family()] }).join("\n")).toMatch(/slug "family-01"/);
-    expect(problemsIn({ families: [family({ color: "blue" })] }).join("\n")).toMatch(/color/);
-    expect(problemsIn({ families: [family(), family({ slug: "family-02" })] }).join("\n")).toMatch(/tag "a"/);
+  it("is the same file as the site repository's, when a site clone is at HANNA_FM_PATH", () => {
+    const site = process.env.HANNA_FM_PATH;
+    const other = site ? join(site, "tests", "fixtures", "family-validation-cases.fixture.json") : "";
+    if (!site || !existsSync(other)) return;
+    expect(readFileSync(other, "utf8")).toBe(readFileSync(path, "utf8"));
   });
 
-  it("rejects what is not a file of families", () => {
-    expect(problemsIn(null).length).toBeGreaterThan(0);
-    expect(problemsIn({}).length).toBeGreaterThan(0);
-    expect(problemsIn({ families: [null] }).length).toBeGreaterThan(0);
+  it("names the problem in plain words", () => {
+    const family = { slug: "family-01", name: "Family 01", color: "#3a7bd5", tags: ["a"] };
+    expect(problemsIn({ families: [family, family] }).join("\n")).toMatch(/slug "family-01"/);
+    expect(problemsIn({ families: [{ ...family, color: "blue" }] }).join("\n")).toMatch(/color/);
+    expect(problemsIn({ families: [family, { ...family, slug: "family-02" }] }).join("\n")).toMatch(/tag "a"/);
   });
 });

@@ -69,4 +69,12 @@ describe("vendored migrations", () => {
     }
     expect(tags).not.toMatch(/\bgrant\b/i);
   });
+
+  it("hold the tags hardening migration after the tags migration, with no grant and no drop of a table", () => {
+    const files = readdirSync(migrations).filter((name) => name.endsWith(".sql")).sort();
+    expect(files.indexOf("20261124010000_tags_hardening.sql")).toBeGreaterThan(files.indexOf("20261124000000_tags.sql"));
+    const hardening = readFileSync(join(migrations, "20261124010000_tags_hardening.sql"), "utf8");
+    expect(hardening).not.toMatch(/\bgrant\b/i);
+    expect(hardening).not.toMatch(/drop table/i);
+  });
 });

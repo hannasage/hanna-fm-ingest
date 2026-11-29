@@ -46,10 +46,10 @@ const RESOLVE_USAGE = [
 const FETCH_TAGS_USAGE = [
   "Usage: fetch-tags [--limit N]",
   "  Fetches the genre and style tags of every artist that has a MusicBrainz ID, once, and again after 90 days.",
-  "  A failed fetch is recorded and tried again on the next run.",
+  "  A failed fetch is recorded. A failure of MusicBrainz is tried again on the next run. An artist it refuses waits 2 days, doubling to 90.",
   "  Reads SUPABASE_URL, SUPABASE_SECRET_KEY and MB_USER_AGENT. MB_API_BASE is for tests.",
   "  --limit N       fetch at most N artists, then print how many remain",
-  "  Exit codes: 0 done, 1 stopped, or some fetches failed, 2 bad setting or argument, 3 another run holds the lock.",
+  "  Exit codes: 0 done (refused artists do not count), 1 stopped, or MusicBrainz was unavailable for some, 2 bad setting or argument, 3 another run holds the lock.",
 ].join("\n");
 const FAMILIES_USAGE = [
   `Usage: propose-families [--out PATH] [--families N] [--force]`,
@@ -407,8 +407,16 @@ async function runFetchTags(args: string[]): Promise<void> {
 
   process.stdout.write(formatTagReport(counts));
   if (counts.remaining > 0) process.stderr.write(`${counts.remaining} artists remain. Run the command again to go on.\n`);
-  if (counts.failed > 0) {
-    process.stderr.write(`${counts.failed} artists failed to fetch: MusicBrainz was unavailable or refused them. Each is recorded and tried again on the next run.\n`);
+  // A refusal of one artist (a 404, an answer that cannot be read) waits and is tried again later, so it is no reason to
+  // fail the run. A failure of MusicBrainz itself is: the same artists are still due.
+  if (counts.refused > 0) {
+    process.stderr.write(
+      `${counts.refused} artists were refused by MusicBrainz or answered in a shape this command cannot read. Each is recorded and waits longer before the next try.\n`,
+    );
+  }
+  const unanswered = counts.failed - counts.refused;
+  if (unanswered > 0) {
+    process.stderr.write(`${unanswered} artists failed to fetch because MusicBrainz was unavailable. Each is recorded and tried again on the next run.\n`);
     process.exit(1);
   }
 }

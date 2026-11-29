@@ -1,4 +1,11 @@
-import { FAMILIES_ANCHOR_MAX_OVERLAP, FAMILIES_DEFAULT_COUNT, FAMILIES_MIN_TAG_ARTISTS } from "./settings.ts";
+import {
+  FAMILIES_ANCHOR_MAX_OVERLAP,
+  FAMILIES_DEFAULT_COUNT,
+  FAMILIES_MIN_FAMILY_TAGS,
+  FAMILIES_MIN_TAG_ARTISTS,
+  TAG_MAX_LENGTH,
+} from "./settings.ts";
+import { normalizeTag } from "./tags.ts";
 
 /** One genre family, as the site repository's `config/genre-families.json` holds it. The owner renames and recolors by hand. */
 export type Family = { slug: string; name: string; color: string; tags: string[] };
@@ -22,7 +29,7 @@ export type ProposalReport = {
 /** The names of the tags with the artists that carry each, as the proposal reads them. Artists are told apart by a whole number. */
 export type TagUse = ReadonlyMap<string, ReadonlySet<number>>;
 
-export type ProposeOptions = { count?: number; minArtists?: number };
+export type ProposeOptions = { count?: number; minArtists?: number; minFamilyTags?: number };
 
 const byName = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -50,12 +57,16 @@ function jaccard(a: ReadonlySet<number>, b: ReadonlySet<number>): number {
  * 3. Every other tag joins the anchor it overlaps most (the earlier anchor on a tie).
  * 4. A tag that overlaps no anchor joins the family whose members, together, carry the biggest share of the tag's
  *    artists. A tag that still shares no artist with any family is left out.
+ * 5. A family with fewer than `minFamilyTags` tags is split up: each of its tags joins the larger family whose members
+ *    carry the biggest share of the tag's artists, or is left out when it shares none. This is skipped when every family
+ *    is that small. Families are then numbered in order.
  *
  * Names and colors are placeholders: `Family 01` with the slug `family-01`, and a color from `placeholderColor`.
  */
 export function proposeFamilies(use: TagUse, options: ProposeOptions = {}): { file: FamiliesFile; report: ProposalReport } {
   const count = options.count ?? FAMILIES_DEFAULT_COUNT;
   const minArtists = options.minArtists ?? FAMILIES_MIN_TAG_ARTISTS;
+  const minFamilyTags = options.minFamilyTags ?? FAMILIES_MIN_FAMILY_TAGS;
 
   const tags = [...use.entries()]
     .filter(([, artists]) => artists.size >= minArtists)
@@ -97,12 +108,15 @@ export function proposeFamilies(use: TagUse, options: ProposeOptions = {}): { fi
     }
   });
 
-  // Second pass: the artists of each family's members, together.
-  const reach = members.map((family) => {
+  /** The artists of a family's members, together. */
+  const reachOf = (family: number[]): Set<number> => {
     const artists = new Set<number>();
     for (const member of family) for (const artist of tags[member]!.artists) artists.add(artist);
     return artists;
-  });
+  };
+
+  // Second pass: the artists of each family's members, together.
+  const reach = members.map(reachOf);
   let unassigned = 0;
   for (const index of homeless) {
     const tag = tags[index]!;
@@ -119,7 +133,31 @@ export function proposeFamilies(use: TagUse, options: ProposeOptions = {}): { fi
     else members[best]!.push(index);
   }
 
-  const families = members.map((family, position): Family => {
+  // Small families are split up, into the families that are big enough.
+  const big = members.flatMap((family, position) => (family.length >= minFamilyTags ? [position] : []));
+  if (big.length > 0 && big.length < members.length) {
+    const bigReach = big.map((position) => reachOf(members[position]!));
+    members.forEach((family, position) => {
+      if (big.includes(position)) return;
+      for (const index of family) {
+        const tag = tags[index]!;
+        let best = -1;
+        let bestScore = 0;
+        bigReach.forEach((artists, slot) => {
+          const score = shared(tag.artists, artists) / tag.artists.size;
+          if (score > bestScore) {
+            best = slot;
+            bestScore = score;
+          }
+        });
+        if (best < 0) unassigned += 1;
+        else members[big[best]!]!.push(index);
+      }
+      members[position] = [];
+    });
+  }
+
+  const families = members.filter((family) => family.length > 0).map((family, position): Family => {
     const number = String(position + 1).padStart(2, "0");
     const names = family
       .map((index) => tags[index]!)
@@ -175,16 +213,24 @@ export function formatFamiliesReport(report: ProposalReport): string {
 
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const HEX_COLOR = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
+const FAMILY_KEYS = new Set(["slug", "name", "color", "tags"]);
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
 /**
  * What is wrong with a families file, in plain lines. An empty list means it is valid. The command checks its own
  * output with this before it writes, so it can never write a file the site's validator would refuse. The site
- * repository holds the validator of record (`validateGenreFamilies`); this is the same set of rules.
+ * repository holds the validator of record (`validateGenreFamilies`). The two run the same cases, kept in
+ * `tests/fixtures/family-validation-cases.fixture.json` in both repositories.
+ *
+ * The rules: an object with a non-empty `families` list; each family an object with only the keys slug, name, color and
+ * tags; a unique slug of lower case letters and digits with single hyphens; a name that is not blank; a hex color (`#rgb`
+ * or `#rrggbb`); a list of tags, each text that is already normalized (`normalizeTag`), not empty, at most
+ * TAG_MAX_LENGTH characters, and in one family only, once.
  */
 export function problemsIn(value: unknown): string[] {
   if (!isRecord(value) || !Array.isArray(value.families)) return ["The file must be an object with a `families` list."];
+  if (value.families.length === 0) return ["The `families` list is empty."];
   const problems: string[] = [];
   const slugs = new Set<string>();
   const owners = new Map<string, number>();
@@ -193,6 +239,7 @@ export function problemsIn(value: unknown): string[] {
       problems.push(`families[${index}]: a family must be an object.`);
       return;
     }
+    for (const key of Object.keys(entry)) if (!FAMILY_KEYS.has(key)) problems.push(`families[${index}]: unknown key "${key}".`);
     const { slug, name, color, tags } = entry;
     if (typeof slug !== "string" || !SLUG.test(slug)) problems.push(`families[${index}]: slug is not valid.`);
     else if (slugs.has(slug)) problems.push(`slug "${slug}" is used more than once.`);
@@ -204,10 +251,11 @@ export function problemsIn(value: unknown): string[] {
       return;
     }
     for (const tag of tags as unknown[]) {
-      if (typeof tag !== "string" || tag === "" || tag !== tag.toLowerCase().replace(/\s+/g, " ").trim()) {
+      if (typeof tag !== "string" || tag === "" || tag !== normalizeTag(tag)) {
         problems.push(`families[${index}]: a tag is not normalized text.`);
         continue;
       }
+      if (Array.from(tag).length > TAG_MAX_LENGTH) problems.push(`families[${index}]: a tag is longer than ${TAG_MAX_LENGTH} characters.`);
       const owner = owners.get(tag);
       if (owner === undefined) owners.set(tag, index);
       else problems.push(`tag "${tag}" is ${owner === index ? "listed more than once" : "in two families"}.`);

@@ -68,3 +68,6 @@ coverage/
 # Tooling and OS
 .DS_Store
 npm-debug.log*
+
+# A draft genre families file written by propose-families. It is for the site repository, never for this one.
+genre-families*.json

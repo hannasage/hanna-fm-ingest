@@ -208,3 +208,9 @@ export const FAMILIES_ANCHOR_MAX_OVERLAP = 0.2;
 
 /** The file `propose-families` writes unless `--out` says otherwise. It is a draft: copy it to `config/genre-families.json` in the site repository. */
 export const FAMILIES_DEFAULT_OUT = "genre-families.draft.json";
+
+/**
+ * A family with fewer tags than this is merged into the family it shares the most artists with, or dropped when it shares
+ * none. It is not applied when every family is that small, so a small library still gets families.
+ */
+export const FAMILIES_MIN_FAMILY_TAGS = 3;
