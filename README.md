@@ -2,7 +2,7 @@
 
 The data side of hanna.fm. It polls Spotify every 30 minutes, imports Spotify's Extended Streaming History export, resolves items to MusicBrainz IDs, and builds the derived data the site shows.
 
-Status: in development. The export importer, the poller, item identity, the poll run records and the Spotify login helper are built.
+Status: in development. The export importer, the poller, item identity, the poll run records, the Spotify login helper, artist tags and the genre family proposal are built.
 
 ## Rules for every commit
 
@@ -259,6 +259,51 @@ Known design debt, decided when the Map is planned:
 - Two different artists with the same name share one row, because an artist's identity is its normalized name.
 - Lease times come from this computer's clock, not the database's.
 - Reading only the plays newer than the last scan.
+
+## Fetch tags
+
+```
+export SUPABASE_URL=...
+read -rs SUPABASE_SECRET_KEY; export SUPABASE_SECRET_KEY
+export MB_USER_AGENT='AppName/1.0 ( contact )'
+npm run fetch-tags [-- --limit N]
+```
+
+Run it after `resolve-items`. For every artist that resolved to a MusicBrainz ID, it asks MusicBrainz for the artist's tags and genres (`inc=tags+genres`) and stores them. `MB_USER_AGENT` is needed, as for `resolve-items`.
+
+Where it stores them (the site repository owns the tables):
+
+- `tags`: one row per tag name. A name is normalized: lower case, trimmed, every run of white space made one space. Accents and punctuation stay. Two spellings that become one name add their votes. A name over 100 characters, and a tag with no votes, is left out. At most 100 tags are kept for an artist, the ones with the most votes.
+- `artist_tags`: one row per artist, tag and source. It holds the source (`musicbrainz`), the vote count, whether MusicBrainz lists the tag as a genre, and when it was fetched. The source column also allows `lastfm`, for when an API key exists.
+- `artist_tag_fetches`: one row per artist and source. It says whether the last fetch worked, so an artist with no tags is not asked for again.
+
+When it fetches:
+
+- Each artist is fetched once. A good fetch is repeated after 90 days (`TAGS_MAX_AGE_MS`). A repeat run before then sends nothing to MusicBrainz.
+- A failed fetch is recorded, with a fixed word for its kind (`http_503`, `timeout`, `http_404`, ...), and the artist is due again on the next run. Nothing is dropped. A failed refetch keeps the tags and the fetch time already stored. A tag the new answer no longer lists is removed from that artist when a refetch works.
+- An artist never tried comes first, then the ones whose last attempt is oldest, so an artist that always fails cannot keep the others from being reached.
+
+It uses the same MusicBrainz client as `resolve-items`: the one queue (one request a second), the cache (`mb_cache`, keyed by the request URL, 90 days), the retries and the stop rules. After 5 unavailable or 5 refused lookups in a row the run stops with exit 1. A 401, 403, or an answer in an unknown shape stops it too.
+
+It takes the same lock as `resolve-items` (`job_locks`, name `resolve-items`), so the two never run at once. A second run exits 3 and changes nothing.
+
+`--limit N` fetches at most N artists and prints how many remain. Exit codes: 0 done, 1 stopped or some fetches failed, 2 bad setting or argument, 3 another run holds the lock. Stdout is counts only: `artists`, `fresh`, `due`, `fetched`, `failed`, `remaining`, `tags_stored`, `requests`, `cache_hits`. `artists` is `fresh` plus `due`, and `due` is `fetched` plus `failed` plus `remaining`. No tag, artist or ID is ever printed.
+
+## Propose genre families
+
+```
+export SUPABASE_URL=...
+read -rs SUPABASE_SECRET_KEY; export SUPABASE_SECRET_KEY
+npm run propose-families [-- --out PATH] [-- --families N] [-- --force]
+```
+
+Reads the stored tags and writes a draft `genre-families.json` for the site repository's `config/genre-families.json`. It reaches no network.
+
+- It groups tags by how often they share artists. A family starts from a tag that overlaps little with the families already started, and each other tag joins the family it overlaps most. A tag used by fewer than 2 artists says nothing about grouping and is left out.
+- It aims at 15 families (`--families N`, 1 to 99). Names and colors are placeholders (`Family 01`, `family-01`, a color from a fixed sequence). The owner renames and recolors by hand.
+- It is deterministic. The same data gives the same bytes, whatever order the rows come in.
+- It writes to `genre-families.draft.json` unless `--out` says otherwise. It never replaces a file that is there unless `--force` is given, because the real file is edited by hand. It checks its own output against the site's rules before it writes.
+- Stdout is counts only: `families`, `tags`, `assigned`, `unassigned`, `rare`. Exit codes: 0 written, 1 nothing written (no tags yet, the file exists, the path cannot be written), 2 bad setting or argument.
 
 ## Local development
 
