@@ -57,4 +57,16 @@ describe("vendored migrations", () => {
     expect(status.startsWith("create table public.poller_runs (")).toBe(true);
     expect(status).toContain("create table public.poller_state (");
   });
+
+  it("hold the tags tables, after every earlier migration, with forced row-level security and no browser grant", () => {
+    const files = readdirSync(migrations).filter((name) => name.endsWith(".sql")).sort();
+    expect(files.indexOf("20261124000000_tags.sql")).toBeGreaterThan(files.indexOf("20261123060000_chart_artist_and_bounds.sql"));
+    const tags = readFileSync(join(migrations, "20261124000000_tags.sql"), "utf8");
+    for (const table of ["tags", "artist_tags", "artist_tag_fetches"]) {
+      expect(tags).toContain(`create table public.${table} (`);
+      expect(tags).toContain(`alter table public.${table} force row level security;`);
+      expect(tags).toContain(`revoke all on public.${table} from anon, authenticated, public;`);
+    }
+    expect(tags).not.toMatch(/\bgrant\b/i);
+  });
 });
