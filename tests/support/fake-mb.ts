@@ -121,6 +121,23 @@ export const answer = {
       ...(hit.aliases ? { aliases: hit.aliases.map((alias) => ({ name: alias, "sort-name": alias, locale: null, type: null, primary: null })) } : {}),
     })),
   }),
+  /**
+   * An artist lookup with `inc=tags+genres`: the artist's own `tags` and `genres` lists.
+   * A genre has an id and a count, as on the MusicBrainz web service page. Both lists are always present.
+   */
+  artistTags: (artist: { id: string; name: string; tags?: { name: string; count: number }[]; genres?: { name: string; count: number }[] }) => ({
+    id: artist.id,
+    name: artist.name,
+    "sort-name": artist.name,
+    type: "Group",
+    genres: (artist.genres ?? []).map((genre, index) => ({
+      id: `00000000-0000-4000-9000-${String(index + 1).padStart(12, "0")}`,
+      name: genre.name,
+      count: genre.count,
+      disambiguation: "",
+    })),
+    tags: (artist.tags ?? []).map((tag) => ({ name: tag.name, count: tag.count })),
+  }),
   /** No match: MusicBrainz answers 200 with an empty list. */
   empty: (listName: "recordings" | "release-groups" | "artists") => ({ count: 0, offset: 0, [listName]: [] }),
 };

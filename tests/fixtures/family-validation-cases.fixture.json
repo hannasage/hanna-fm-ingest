@@ -1,0 +1,767 @@
+{
+ "note": "The same cases run in hanna-fm and hanna-fm-ingest. Keep the two copies identical.",
+ "cases": [
+  {
+   "name": "one family",
+   "valid": true,
+   "value": {
+    "families": [
+     {
+      "slug": "family-01",
+      "name": "Family 01",
+      "color": "#3a7bd5",
+      "tags": [
+       "rock",
+       "indie rock"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "two families",
+   "valid": true,
+   "value": {
+    "families": [
+     {
+      "slug": "family-01",
+      "name": "Family 01",
+      "color": "#3a7bd5",
+      "tags": [
+       "rock",
+       "indie rock"
+      ]
+     },
+     {
+      "slug": "family-02",
+      "name": "Family 01",
+      "color": "#3a7bd5",
+      "tags": [
+       "jazz"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "a family with no tags yet",
+   "valid": true,
+   "value": {
+    "families": [
+     {
+      "slug": "family-01",
+      "name": "Family 01",
+      "color": "#3a7bd5",
+      "tags": []
+     }
+    ]
+   }
+  },
+  {
+   "name": "a 3 digit color",
+   "valid": true,
+   "value": {
+    "families": [
+     {
+      "slug": "family-01",
+      "name": "Family 01",
+      "color": "#a1b",
+      "tags": [
+       "rock",
+       "indie rock"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "an upper case hex color",
+   "valid": true,
+   "value": {
+    "families": [
+     {
+      "slug": "family-01",
+      "name": "Family 01",
+      "color": "#A1B2C3",
+      "tags": [
+       "rock",
+       "indie rock"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "a slug with digits and hyphens",
+   "valid": true,
+   "value": {
+    "families": [
+     {
+      "slug": "a1-b2-c3",
+      "name": "Family 01",
+      "color": "#3a7bd5",
+      "tags": [
+       "rock",
+       "indie rock"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "a tag of exactly 100 characters",
+   "valid": true,
+   "value": {
+    "families": [
+     {
+      "slug": "family-01",
+      "name": "Family 01",
+      "color": "#3a7bd5",
+      "tags": [
+       "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "a composed accent in a tag",
+   "valid": true,
+   "value": {
+    "families": [
+     {
+      "slug": "family-01",
+      "name": "Family 01",
+      "color": "#3a7bd5",
+      "tags": [
+       "caf\u00e9"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "punctuation in a tag",
+   "valid": true,
+   "value": {
+    "families": [
+     {
+      "slug": "family-01",
+      "name": "Family 01",
+      "color": "#3a7bd5",
+      "tags": [
+       "r&b",
+       "post-punk",
+       "drum and bass"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "null",
+   "valid": false,
+   "value": null
+  },
+  {
+   "name": "a list",
+   "valid": false,
+   "value": []
+  },
+  {
+   "name": "text",
+   "valid": false,
+   "value": "families"
+  },
+  {
+   "name": "no families key",
+   "valid": false,
+   "value": {}
+  },
+  {
+   "name": "families is not a list",
+   "valid": false,
+   "value": {
+    "families": {}
+   }
+  },
+  {
+   "name": "an empty families list",
+   "valid": false,
+   "value": {
+    "families": []
+   }
+  },
+  {
+   "name": "a family that is not an object",
+   "valid": false,
+   "value": {
+    "families": [
+     "family"
+    ]
+   }
+  },
+  {
+   "name": "an unknown key on a family",
+   "valid": false,
+   "value": {
+    "families": [
+     {
+      "slug": "family-01",
+      "name": "Family 01",
+      "color": "#3a7bd5",
+      "tags": [
+       "rock",
+       "indie rock"
+      ],
+      "colour": "#000000"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a repeated slug",
+   "valid": false,
+   "value": {
+    "families": [
+     {
+      "slug": "family-01",
+      "name": "Family 01",
+      "color": "#3a7bd5",
+      "tags": [
+       "rock",
+       "indie rock"
+      ]
+     },
+     {
+      "slug": "family-01",
+      "name": "Family 01",
+      "color": "#3a7bd5",
+      "tags": [
+       "jazz"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "an upper case slug",
+   "valid": false,
+   "value": {
+    "families": [
+     {
+      "slug": "Family",
+      "name": "Family 01",
+      "color": "#3a7bd5",
+      "tags": [
+       "rock",
+       "indie rock"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "a slug with an underscore",
+   "valid": false,
+   "value": {
+    "families": [
+     {
+      "slug": "family_one",
+      "name": "Family 01",
+      "color": "#3a7bd5",
+      "tags": [
+       "rock",
+       "indie rock"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "an empty slug",
+   "valid": false,
+   "value": {
+    "families": [
+     {
+      "slug": "",
+      "name": "Family 01",
+      "color": "#3a7bd5",
+      "tags": [
+       "rock",
+       "indie rock"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "a slug that is a number",
+   "valid": false,
+   "value": {
+    "families": [
+     {
+      "slug": 7,
+      "name": "Family 01",
+      "color": "#3a7bd5",
+      "tags": [
+       "rock",
+       "indie rock"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "a missing slug",
+   "valid": false,
+   "value": {
+    "families": [
+     {
+      "name": "Family 01",
+      "color": "#3a7bd5",
+      "tags": [
+       "rock",
+       "indie rock"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "an empty name",
+   "valid": false,
+   "value": {
+    "families": [
+     {
+      "slug": "family-01",
+      "name": "",
+      "color": "#3a7bd5",
+      "tags": [
+       "rock",
+       "indie rock"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "a name of spaces",
+   "valid": false,
+   "value": {
+    "families": [
+     {
+      "slug": "family-01",
+      "name": "   ",
+      "color": "#3a7bd5",
+      "tags": [
+       "rock",
+       "indie rock"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "a missing name",
+   "valid": false,
+   "value": {
+    "families": [
+     {
+      "slug": "family-01",
+      "color": "#3a7bd5",
+      "tags": [
+       "rock",
+       "indie rock"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "a color name",
+   "valid": false,
+   "value": {
+    "families": [
+     {
+      "slug": "family-01",
+      "name": "Family 01",
+      "color": "red",
+      "tags": [
+       "rock",
+       "indie rock"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "a color with no hash",
+   "valid": false,
+   "value": {
+    "families": [
+     {
+      "slug": "family-01",
+      "name": "Family 01",
+      "color": "3a7bd5",
+      "tags": [
+       "rock",
+       "indie rock"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "a color with 4 digits",
+   "valid": false,
+   "value": {
+    "families": [
+     {
+      "slug": "family-01",
+      "name": "Family 01",
+      "color": "#3a7b",
+      "tags": [
+       "rock",
+       "indie rock"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "a color with 8 digits",
+   "valid": false,
+   "value": {
+    "families": [
+     {
+      "slug": "family-01",
+      "name": "Family 01",
+      "color": "#3a7bd5ff",
+      "tags": [
+       "rock",
+       "indie rock"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "a color with a letter past f",
+   "valid": false,
+   "value": {
+    "families": [
+     {
+      "slug": "family-01",
+      "name": "Family 01",
+      "color": "#3a7bdg",
+      "tags": [
+       "rock",
+       "indie rock"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "a missing color",
+   "valid": false,
+   "value": {
+    "families": [
+     {
+      "slug": "family-01",
+      "name": "Family 01",
+      "tags": [
+       "rock",
+       "indie rock"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "tags that are not a list",
+   "valid": false,
+   "value": {
+    "families": [
+     {
+      "slug": "family-01",
+      "name": "Family 01",
+      "color": "#3a7bd5",
+      "tags": "rock"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a missing tags key",
+   "valid": false,
+   "value": {
+    "families": [
+     {
+      "slug": "family-01",
+      "name": "Family 01",
+      "color": "#3a7bd5"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a tag that is not text",
+   "valid": false,
+   "value": {
+    "families": [
+     {
+      "slug": "family-01",
+      "name": "Family 01",
+      "color": "#3a7bd5",
+      "tags": [
+       1
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "an empty tag",
+   "valid": false,
+   "value": {
+    "families": [
+     {
+      "slug": "family-01",
+      "name": "Family 01",
+      "color": "#3a7bd5",
+      "tags": [
+       ""
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "a tag of spaces",
+   "valid": false,
+   "value": {
+    "families": [
+     {
+      "slug": "family-01",
+      "name": "Family 01",
+      "color": "#3a7bd5",
+      "tags": [
+       "   "
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "an upper case tag",
+   "valid": false,
+   "value": {
+    "families": [
+     {
+      "slug": "family-01",
+      "name": "Family 01",
+      "color": "#3a7bd5",
+      "tags": [
+       "Rock"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "a tag with a space at the start",
+   "valid": false,
+   "value": {
+    "families": [
+     {
+      "slug": "family-01",
+      "name": "Family 01",
+      "color": "#3a7bd5",
+      "tags": [
+       " rock"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "a tag with a space at the end",
+   "valid": false,
+   "value": {
+    "families": [
+     {
+      "slug": "family-01",
+      "name": "Family 01",
+      "color": "#3a7bd5",
+      "tags": [
+       "rock "
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "a tag with two spaces in a row",
+   "valid": false,
+   "value": {
+    "families": [
+     {
+      "slug": "family-01",
+      "name": "Family 01",
+      "color": "#3a7bd5",
+      "tags": [
+       "indie  rock"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "a tag with a tab",
+   "valid": false,
+   "value": {
+    "families": [
+     {
+      "slug": "family-01",
+      "name": "Family 01",
+      "color": "#3a7bd5",
+      "tags": [
+       "indie\trock"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "a tag with a no-break space",
+   "valid": false,
+   "value": {
+    "families": [
+     {
+      "slug": "family-01",
+      "name": "Family 01",
+      "color": "#3a7bd5",
+      "tags": [
+       "indie\u00a0rock"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "a tag with a NUL character",
+   "valid": false,
+   "value": {
+    "families": [
+     {
+      "slug": "family-01",
+      "name": "Family 01",
+      "color": "#3a7bd5",
+      "tags": [
+       "ro\u0000ck"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "a tag of 101 characters",
+   "valid": false,
+   "value": {
+    "families": [
+     {
+      "slug": "family-01",
+      "name": "Family 01",
+      "color": "#3a7bd5",
+      "tags": [
+       "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "a decomposed accent in a tag",
+   "valid": false,
+   "value": {
+    "families": [
+     {
+      "slug": "family-01",
+      "name": "Family 01",
+      "color": "#3a7bd5",
+      "tags": [
+       "cafe\u0301"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "a tag listed twice in one family",
+   "valid": false,
+   "value": {
+    "families": [
+     {
+      "slug": "family-01",
+      "name": "Family 01",
+      "color": "#3a7bd5",
+      "tags": [
+       "rock",
+       "rock"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "a tag in two families",
+   "valid": false,
+   "value": {
+    "families": [
+     {
+      "slug": "family-01",
+      "name": "Family 01",
+      "color": "#3a7bd5",
+      "tags": [
+       "rock"
+      ]
+     },
+     {
+      "slug": "family-02",
+      "name": "Family 01",
+      "color": "#3a7bd5",
+      "tags": [
+       "rock"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "a tag in two families when the slugs repeat",
+   "valid": false,
+   "value": {
+    "families": [
+     {
+      "slug": "family-01",
+      "name": "Family 01",
+      "color": "#3a7bd5",
+      "tags": [
+       "rock"
+      ]
+     },
+     {
+      "slug": "family-01",
+      "name": "Family 01",
+      "color": "#3a7bd5",
+      "tags": [
+       "rock"
+      ]
+     }
+    ]
+   }
+  }
+ ]
+}

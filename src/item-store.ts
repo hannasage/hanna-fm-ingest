@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { UserError } from "./files.ts";
 import type { Cache } from "./musicbrainz.ts";
-import type { Candidate, Context, Kind } from "./matching.ts";
+import type { Context, Kind } from "./matching.ts";
 import { stripNul } from "./names.ts";
 import { BATCH_SIZE, MB_CACHE_MAX_AGE_MS, PAGE_SIZE } from "./settings.ts";
 import { printableCode } from "./store.ts";
@@ -20,7 +20,8 @@ function refused(what: string, error: NonNullable<DbError>): UserError {
 export const requestHash = (url: string): string => createHash("sha256").update(url).digest("hex");
 
 /**
- * The cache table, `mb_cache`: the parsed candidates of each MusicBrainz request, by the hash of its URL.
+ * The cache table, `mb_cache`: what the command read from each MusicBrainz request (the parsed candidates of a search,
+ * or the parsed tags of an artist), by the hash of its URL. The column is named `candidates` for the first use.
  * A row older than MB_CACHE_MAX_AGE_MS, measured from fetched_at, reads as a miss, and the next put replaces it.
  */
 export class SupabaseCache implements Cache {
@@ -42,10 +43,10 @@ export class SupabaseCache implements Cache {
     return row.candidates;
   }
 
-  async put(url: string, candidates: Candidate[]): Promise<void> {
+  async put(url: string, value: unknown): Promise<void> {
     const { error } = await this.client
       .from("mb_cache")
-      .upsert({ request_hash: requestHash(url), candidates, fetched_at: new Date().toISOString() }, { onConflict: "request_hash" });
+      .upsert({ request_hash: requestHash(url), candidates: value, fetched_at: new Date().toISOString() }, { onConflict: "request_hash" });
     if (error) throw refused("a cache write", error);
   }
 

@@ -39,6 +39,9 @@ describe("git ignore rules", () => {
     "dist/cli.js",
     "scratch.sql",
     "supabase/dump.sql",
+    "genre-families.draft.json",
+    "genre-families.json",
+    "tests/fixtures/genre-families.draft.json",
   ])("ignores %s", (path) => {
     expect(isIgnored(path)).toBe(true);
   });
@@ -50,6 +53,8 @@ describe("git ignore rules", () => {
     "supabase/seed.sql",
     "supabase/migrations/20261123010000_plays.sql",
     "tests/fixtures/basic.fixture.json",
+    "tests/fixtures/tags-seed.fixture.json",
+    "tests/fixtures/family-validation-cases.fixture.json",
     "tests/fixtures/Streaming_History_Audio_x.fixture.json",
   ])("does not ignore %s", (path) => {
     expect(isIgnored(path)).toBe(false);

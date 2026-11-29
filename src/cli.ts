@@ -10,8 +10,17 @@ import { loginReminder } from "./login-reminder.ts";
 import { finishedRecord, recordRun, stoppedRecord } from "./run-record.ts";
 import { checkState, setState, STATE_MESSAGES } from "./set-state.ts";
 import { formatResolveReport, resolveItems, emptyResolveCounts } from "./resolve-items.ts";
+import { emptyTagCounts, fetchArtistTags, formatTagReport } from "./fetch-tags.ts";
+import { formatFamiliesFile, formatFamiliesReport, problemsIn, proposeFamilies } from "./families.ts";
+import { loadTagUse } from "./tag-store.ts";
+import { existsSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve as resolvePath } from "node:path";
 import {
   DEFAULT_MB_API_BASE,
+  FAMILIES_DEFAULT_COUNT,
+  FAMILIES_DEFAULT_OUT,
+  FAMILIES_MAX_COUNT,
+  FAMILIES_MIN_TAG_ARTISTS,
   LOGIN_SCOPES,
   LOGIN_TIMEOUT_MS,
   RECORD_TIMEOUT_MS,
@@ -34,6 +43,22 @@ const RESOLVE_USAGE = [
   `  --retry-failed  try items that have failed ${RESOLVE_MAX_ATTEMPTS} times or more (exhausted items)`,
   "  Exit codes: 0 done, 1 stopped, or items stayed pending, or items are stuck (exhausted), 2 bad setting or argument, 3 another run holds the lock.",
 ].join("\n");
+const FETCH_TAGS_USAGE = [
+  "Usage: fetch-tags [--limit N]",
+  "  Fetches the genre and style tags of every artist that has a MusicBrainz ID, once, and again after 90 days.",
+  "  A failed fetch is recorded. A failure of MusicBrainz is tried again on the next run. An artist it refuses waits 2 days, doubling to 90.",
+  "  Reads SUPABASE_URL, SUPABASE_SECRET_KEY and MB_USER_AGENT. MB_API_BASE is for tests.",
+  "  --limit N       fetch at most N artists, then print how many remain",
+  "  Exit codes: 0 done (refused artists do not count), 1 stopped, or MusicBrainz was unavailable for some, 2 bad setting or argument, 3 another run holds the lock.",
+].join("\n");
+const FAMILIES_USAGE = [
+  `Usage: propose-families [--out PATH] [--families N] [--force]`,
+  "  Groups the stored tags by how often they share artists, and writes a draft genre families file.",
+  `  --out PATH      where to write it (default ${FAMILIES_DEFAULT_OUT}). An existing file is never replaced without --force.`,
+  `  --families N    how many families to aim for, 1 to ${FAMILIES_MAX_COUNT} (default ${FAMILIES_DEFAULT_COUNT})`,
+  "  --force         replace the file at PATH if it exists",
+  "  Reads SUPABASE_URL and SUPABASE_SECRET_KEY. Exit codes: 0 written, 1 nothing written, 2 bad setting or argument.",
+].join("\n");
 const POLL_USAGE = "Usage: poll\n  Reads recent plays from Spotify and stores the new ones. It takes no arguments.";
 const LOGIN_USAGE = [
   "Usage: spotify-login",
@@ -41,7 +66,7 @@ const LOGIN_USAGE = [
   "  It takes no arguments. SPOTIFY_LOGIN_PORT is optional: the redirect address registered in the Spotify app must name the same port.",
   "  SUPABASE_URL and SUPABASE_SECRET_KEY are optional: with both set, it records spotify_authorized_at.",
 ].join("\n");
-const USAGE = `${IMPORT_USAGE}\n${RESOLVE_USAGE}\n${POLL_USAGE}\n${STATE_MESSAGES.usage}\n${LOGIN_USAGE}`;
+const USAGE = `${IMPORT_USAGE}\n${RESOLVE_USAGE}\n${FETCH_TAGS_USAGE}\n${FAMILIES_USAGE}\n${POLL_USAGE}\n${STATE_MESSAGES.usage}\n${LOGIN_USAGE}`;
 
 function fail(message: string, code: number): never {
   process.stderr.write(`${message}\n`);
@@ -241,30 +266,44 @@ function userAgent(): string {
   return value;
 }
 
-/** Reads the flags of resolve-items. Exits 2 on anything else. */
-function resolveFlags(args: string[]): { limit: number | undefined; retryFailed: boolean } {
+/** Reads the flags of resolve-items and fetch-tags. Exits 2 on anything else. Only resolve-items takes --retry-failed. */
+function resolveFlags(
+  args: string[],
+  command: "resolve-items" | "fetch-tags" = "resolve-items",
+): { limit: number | undefined; retryFailed: boolean } {
+  const usage = command === "resolve-items" ? RESOLVE_USAGE : FETCH_TAGS_USAGE;
   let limit: number | undefined;
   let retryFailed = false;
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
-    if (arg === "--retry-failed") {
+    if (arg === "--retry-failed" && command === "resolve-items") {
       retryFailed = true;
     } else if (arg === "--limit") {
       const value = args[index + 1];
       index += 1;
       if (value === undefined || !/^[1-9]\d*$/.test(value) || !Number.isSafeInteger(Number(value))) {
-        fail(`--limit needs a whole number of 1 or more.\n${RESOLVE_USAGE}`, 2);
+        fail(`--limit needs a whole number of 1 or more.\n${usage}`, 2);
       }
       limit = Number(value);
     } else {
-      fail(`resolve-items does not take that argument.\n${RESOLVE_USAGE}`, 2);
+      fail(`${command} does not take that argument.\n${usage}`, 2);
     }
   }
   return { limit, retryFailed };
 }
 
-async function runResolve(args: string[]): Promise<void> {
-  const flags = resolveFlags(args);
+/**
+ * What a run that asks MusicBrainz holds while it works: the database client, the one MusicBrainz client (one queue,
+ * the cache), the heartbeat that keeps the lock, and the way to free the lock. `resolve-items` and `fetch-tags` share the
+ * lock, so the one-request-a-second limit, which is kept inside a run, is never broken by two runs at once.
+ * Exits 2 on a bad setting, 1 when the lock cannot be taken, and 3 when another run holds it.
+ */
+async function startMusicBrainzRun(): Promise<{
+  client: SupabaseClient;
+  musicbrainz: MusicBrainz;
+  heartbeat: () => Promise<void>;
+  release: () => Promise<void>;
+}> {
   const agent = userAgent();
   const base = process.env.MB_API_BASE || DEFAULT_MB_API_BASE;
   checkAddress("MB_API_BASE", base);
@@ -278,7 +317,7 @@ async function runResolve(args: string[]): Promise<void> {
     fail(describeStop(error, "run"), 1);
   }
   if (lease === null) {
-    fail("Another resolve-items run holds the lock, so this one did not start and changed nothing. Wait for it to finish, then run the command again. A run that died frees the lock in 30 minutes.", 3);
+    fail("Another resolve-items or fetch-tags run holds the lock, so this one did not start and changed nothing. Wait for it to finish, then run the command again. A run that died frees the lock in 30 minutes.", 3);
   }
   const held = lease;
 
@@ -302,6 +341,12 @@ async function runResolve(args: string[]): Promise<void> {
   };
 
   const musicbrainz = new MusicBrainz({ base, userAgent: agent, cache: new SupabaseCache(client), beforeAttempt: heartbeat });
+  return { client, musicbrainz, heartbeat, release: () => releaseLock(client, held) };
+}
+
+async function runResolve(args: string[]): Promise<void> {
+  const flags = resolveFlags(args);
+  const { client, musicbrainz, heartbeat, release } = await startMusicBrainzRun();
   const counts = emptyResolveCounts();
   try {
     await resolveItems(client, musicbrainz, counts, {
@@ -314,10 +359,10 @@ async function runResolve(args: string[]): Promise<void> {
     // Say what went wrong, then the partial counts, on stderr. Nothing goes to stdout.
     process.stderr.write(`${describeStop(error, "run")}\n`);
     process.stderr.write(formatResolveReport(counts, { partial: true }));
-    await releaseLock(client, held);
+    await release();
     process.exit(1);
   }
-  await releaseLock(client, held);
+  await release();
 
   process.stdout.write(formatResolveReport(counts));
   if (counts.skipped > 0) {
@@ -339,10 +384,120 @@ async function runResolve(args: string[]): Promise<void> {
   if (failed) process.exit(1);
 }
 
+/** Fetches the tags of every artist that has a MusicBrainz ID. The same lock, queue, cache and report style as resolve-items. */
+async function runFetchTags(args: string[]): Promise<void> {
+  const { limit } = resolveFlags(args, "fetch-tags");
+  const { client, musicbrainz, heartbeat, release } = await startMusicBrainzRun();
+  const counts = emptyTagCounts();
+  try {
+    await fetchArtistTags(client, musicbrainz, counts, {
+      ...(limit === undefined ? {} : { limit }),
+      progress: (line) => process.stderr.write(`${line}\n`),
+      onUnavailableKind: (kind) => process.stderr.write(`MusicBrainz was unavailable: ${kind}\n`),
+      heartbeat,
+    });
+  } catch (error) {
+    // Say what went wrong, then the partial counts, on stderr. Nothing goes to stdout.
+    process.stderr.write(`${describeStop(error, "run")}\n`);
+    process.stderr.write(formatTagReport(counts, { partial: true }));
+    await release();
+    process.exit(1);
+  }
+  await release();
+
+  process.stdout.write(formatTagReport(counts));
+  if (counts.remaining > 0) process.stderr.write(`${counts.remaining} artists remain. Run the command again to go on.\n`);
+  // A refusal of one artist (a 404, an answer that cannot be read) waits and is tried again later, so it is no reason to
+  // fail the run. A failure of MusicBrainz itself is: the same artists are still due.
+  if (counts.refused > 0) {
+    process.stderr.write(
+      `${counts.refused} artists were refused by MusicBrainz or answered in a shape this command cannot read. Each is recorded and waits longer before the next try.\n`,
+    );
+  }
+  const unanswered = counts.failed - counts.refused;
+  if (unanswered > 0) {
+    process.stderr.write(`${unanswered} artists failed to fetch because MusicBrainz was unavailable. Each is recorded and tried again on the next run.\n`);
+    process.exit(1);
+  }
+}
+
+/** Reads the flags of propose-families. Exits 2 on anything else. */
+function familiesFlags(args: string[]): { out: string; count: number; force: boolean } {
+  let out = FAMILIES_DEFAULT_OUT;
+  let count = FAMILIES_DEFAULT_COUNT;
+  let force = false;
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index];
+    if (arg === "--force") {
+      force = true;
+    } else if (arg === "--out") {
+      const value = args[index + 1];
+      index += 1;
+      if (value === undefined || value === "" || value.startsWith("--")) fail(`--out needs a file path.\n${FAMILIES_USAGE}`, 2);
+      out = value;
+    } else if (arg === "--families") {
+      const value = args[index + 1];
+      index += 1;
+      if (value === undefined || !/^[1-9]\d*$/.test(value) || Number(value) > FAMILIES_MAX_COUNT) {
+        fail(`--families needs a whole number from 1 to ${FAMILIES_MAX_COUNT}.\n${FAMILIES_USAGE}`, 2);
+      }
+      count = Number(value);
+    } else {
+      fail(`propose-families does not take that argument.\n${FAMILIES_USAGE}`, 2);
+    }
+  }
+  return { out, count, force };
+}
+
+/**
+ * Writes a draft genre families file from the stored tags. The file is for the owner to rename, recolor and move into the
+ * site repository. It reaches no network. It never replaces a file that is there unless `--force` is given, because the
+ * owner edits the real file by hand and a draft must never overwrite those edits.
+ */
+async function runProposeFamilies(args: string[]): Promise<void> {
+  const { out, count, force } = familiesFlags(args);
+  const client = connect();
+  const target = resolvePath(out);
+
+  let use;
+  try {
+    use = await loadTagUse(client);
+  } catch (error) {
+    fail(describeStop(error, "command"), 1);
+  }
+  const { file, report } = proposeFamilies(use, { count });
+  if (file.families.length === 0) {
+    fail(
+      use.size === 0
+        ? "No tags are stored yet, so nothing was written. Run fetch-tags first."
+        : `No tag is used by at least ${FAMILIES_MIN_TAG_ARTISTS} artists, so no family was proposed and nothing was written.`,
+      1,
+    );
+  }
+  if (problemsIn(file).length > 0) fail("The proposal did not pass its own check, so nothing was written. This is a bug.", 1);
+  if (existsSync(target) && !force) {
+    fail(`${out} already exists, so nothing was written. Choose another path with --out, or replace it with --force.`, 1);
+  }
+
+  // Written beside the target and moved into place, so a stop half way never leaves a half-written file.
+  const temporary = join(dirname(target), `.${process.pid}.genre-families.tmp`);
+  try {
+    writeFileSync(temporary, formatFamiliesFile(file), { flag: "wx" });
+    renameSync(temporary, target);
+  } catch {
+    rmSync(temporary, { force: true });
+    fail(`Could not write ${out}. Check that its folder exists and can be written, and that the path is not a folder.`, 1);
+  }
+  process.stdout.write(formatFamiliesReport(report));
+  process.stderr.write(`Wrote ${out}.\n`);
+}
+
 async function main(argv: string[]): Promise<void> {
   const [command, ...rest] = argv;
   if (command === "import-export") await runImport(rest[0], rest.slice(1));
   else if (command === "resolve-items") await runResolve(rest);
+  else if (command === "fetch-tags") await runFetchTags(rest);
+  else if (command === "propose-families") await runProposeFamilies(rest);
   else if (command === "poll") {
     if (rest.length > 0) fail(POLL_USAGE, 2);
     await runPoll();

@@ -57,4 +57,33 @@ describe("vendored migrations", () => {
     expect(status.startsWith("create table public.poller_runs (")).toBe(true);
     expect(status).toContain("create table public.poller_state (");
   });
+
+  it("hold the tags tables, after every earlier migration, with forced row-level security and no browser grant", () => {
+    const files = readdirSync(migrations).filter((name) => name.endsWith(".sql")).sort();
+    expect(files.indexOf("20261124000000_tags.sql")).toBeGreaterThan(files.indexOf("20261123060000_chart_artist_and_bounds.sql"));
+    const tags = readFileSync(join(migrations, "20261124000000_tags.sql"), "utf8");
+    for (const table of ["tags", "artist_tags", "artist_tag_fetches"]) {
+      expect(tags).toContain(`create table public.${table} (`);
+      expect(tags).toContain(`alter table public.${table} force row level security;`);
+      expect(tags).toContain(`revoke all on public.${table} from anon, authenticated, public;`);
+    }
+    expect(tags).not.toMatch(/\bgrant\b/i);
+  });
+
+  it("hold the tags hardening migration after the tags migration, with no grant and no drop of a table", () => {
+    const files = readdirSync(migrations).filter((name) => name.endsWith(".sql")).sort();
+    expect(files.indexOf("20261124010000_tags_hardening.sql")).toBeGreaterThan(files.indexOf("20261124000000_tags.sql"));
+    const hardening = readFileSync(join(migrations, "20261124010000_tags_hardening.sql"), "utf8");
+    expect(hardening).not.toMatch(/\bgrant\b/i);
+    expect(hardening).not.toMatch(/drop table/i);
+  });
+
+  it("hold the tags check escapes migration last, with no invisible or non-ASCII character", () => {
+    const files = readdirSync(migrations).filter((name) => name.endsWith(".sql")).sort();
+    expect(files.indexOf("20261124020000_tags_check_escapes.sql")).toBeGreaterThan(files.indexOf("20261124010000_tags_hardening.sql"));
+    const escapes = readFileSync(join(migrations, "20261124020000_tags_check_escapes.sql"), "utf8");
+    expect([...escapes].filter((char) => char !== "\n" && (char.codePointAt(0)! < 0x20 || char.codePointAt(0)! > 0x7e))).toEqual([]);
+    expect(escapes).toContain("\\u00a0");
+    expect(escapes).toContain("drop constraint if exists tags_name_check");
+  });
 });

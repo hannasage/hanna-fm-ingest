@@ -1,5 +1,6 @@
 import { UserError } from "./files.ts";
 import { readCandidates, type Candidate } from "./matching.ts";
+import { parseArtistTags, readTagList, type ArtistTag } from "./tags.ts";
 import {
   MB_BACKOFF_BASE_MS,
   MB_MATCH_FETCH_LIMIT,
@@ -11,12 +12,13 @@ import {
 } from "./settings.ts";
 
 /**
- * Every answer MusicBrainz gave, kept by request, as the parsed candidates and never the whole body.
+ * Every answer MusicBrainz gave, kept by request, as what the command read from it (the parsed candidates of a
+ * search, or the parsed tags of an artist) and never the whole body.
  * `get` returns undefined for a request never seen, or seen too long ago.
  */
 export type Cache = {
   get(url: string): Promise<unknown>;
-  put(url: string, candidates: Candidate[]): Promise<void>;
+  put(url: string, value: unknown): Promise<void>;
   remove(url: string): Promise<void>;
 };
 
@@ -79,6 +81,35 @@ export type SearchResult =
   | { outcome: "ok"; candidates: Candidate[]; cached: boolean }
   | { outcome: "unavailable"; kind: string }
   | { outcome: "rejected"; status: number };
+
+/**
+ * The tags of one artist, or the reason there are none. The three outcomes of a search, and a fourth: MusicBrainz
+ * answered, but the answer cannot be read (`bad_shape`: not JSON, or not the shape of an artist; `too_large`: over 1 MB).
+ * That is that artist's problem, so it is reported and never thrown: one such artist must not stop a run.
+ */
+export type TagsResult =
+  | { outcome: "ok"; tags: ArtistTag[]; cached: boolean }
+  | { outcome: "unavailable"; kind: string }
+  | { outcome: "rejected"; status: number }
+  | { outcome: "bad_shape"; kind: "bad_shape" | "too_large" };
+
+/** How a request's answer is read, and how a cached one is read back. Either throws a UserError on the wrong shape. */
+type Reader<T> = { parse: (body: unknown) => T; fromCache: (cached: unknown) => T };
+
+type RequestOptions = {
+  /** Report an answer that cannot be read, or an unexpected status, as an outcome instead of throwing. A 401 or 403 still throws. */
+  tolerant?: boolean;
+  /** Do not read the cache. The answer that comes back replaces the cached one. */
+  refresh?: boolean;
+};
+
+type Answer<T> =
+  | { outcome: "ok"; value: T; cached: boolean }
+  | { outcome: "unavailable"; kind: string }
+  | { outcome: "rejected"; status: number }
+  | { outcome: "bad_shape"; kind: "bad_shape" | "too_large" };
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 type Attempt =
   | { type: "response"; status: number; text: string | null; retryAfterMs: number | undefined }
@@ -192,13 +223,42 @@ export class MusicBrainz {
   async search(entity: SearchEntity, query: string, parse: (body: unknown) => Candidate[]): Promise<SearchResult> {
     const params = new URLSearchParams({ query, fmt: "json", limit: String(MB_MATCH_FETCH_LIMIT) });
     const url = `${this.base}/${entity}?${params.toString()}`;
+    const answer = await this.request(url, { parse, fromCache: readCandidates });
+    // A search is never tolerant, so an answer it cannot read has already thrown.
+    if (answer.outcome === "bad_shape") throw new UserError("MusicBrainz sent an answer this command cannot read. Nothing was stored for it.");
+    return answer.outcome === "ok" ? { outcome: "ok", candidates: answer.value, cached: answer.cached } : answer;
+  }
 
-    const cached = await this.options.cache.get(url);
+  /**
+   * Looks up one artist by its MusicBrainz ID with `inc=tags+genres`, through the same queue, cache and retries as a
+   * search. The cached value is the parsed tag list. Throws a UserError for what `search` throws one for, and for an id
+   * that is not a UUID, so an id can never change the path or the query of the request. Only a 401 or 403 throws:
+   * an answer that cannot be read is reported as an outcome (see TagsResult). `refresh` skips the cache.
+   */
+  async artistTags(mbid: string, options: { refresh?: boolean } = {}): Promise<TagsResult> {
+    if (!UUID.test(mbid)) throw new UserError("An artist's MusicBrainz ID is not a UUID, so no tags were asked for.");
+    // MusicBrainz joins the parts of `inc` with a plus sign, and the plus stays as it is: URLSearchParams would write %2B.
+    const url = `${this.base}/artist/${mbid.toLowerCase()}?inc=tags+genres&fmt=json`;
+    const answer = await this.request(url, { parse: parseArtistTags, fromCache: readTagList }, { tolerant: true, refresh: options.refresh === true });
+    return answer.outcome === "ok" ? { outcome: "ok", tags: answer.value, cached: answer.cached } : answer;
+  }
+
+  /**
+   * One request to a URL through the cache, the queue, and the retries.
+   *
+   * `reader.parse` turns an answer into what is cached, and throws a UserError when the answer has the wrong shape.
+   * Only the value of an answer that parses is cached.
+   *
+   * Throws a UserError for what no later item can fix: a 401 or 403, an answer that is not JSON, in the wrong
+   * shape, or over MB_MAX_RESPONSE_BYTES, and any other unexpected status.
+   */
+  private async request<T>(url: string, reader: Reader<T>, options: RequestOptions = {}): Promise<Answer<T>> {
+    const cached = options.refresh ? undefined : await this.options.cache.get(url);
     if (cached !== undefined) {
       try {
-        const candidates = readCandidates(cached);
+        const value = reader.fromCache(cached);
         this.cacheHits += 1;
-        return { outcome: "ok", candidates, cached: true };
+        return { outcome: "ok", value, cached: true };
       } catch {
         // A row in a shape this command does not read is dropped, and the answer is fetched again.
         await this.options.cache.remove(url);
@@ -214,17 +274,25 @@ export class MusicBrainz {
       if (result.type === "response") {
         if (result.status === 200) {
           if (result.text === null) {
+            if (options.tolerant) return { outcome: "bad_shape", kind: "too_large" };
             throw new UserError("MusicBrainz sent an answer larger than the 1 MB this command reads. Nothing was stored for it.");
           }
           let body: unknown;
           try {
             body = JSON.parse(result.text);
           } catch {
+            if (options.tolerant) return { outcome: "bad_shape", kind: "bad_shape" };
             throw new UserError("MusicBrainz sent an answer that is not JSON. Nothing was stored for it. Run the command again later.");
           }
-          const candidates = parse(body);
-          await this.options.cache.put(url, candidates);
-          return { outcome: "ok", candidates, cached: false };
+          let value: T;
+          try {
+            value = reader.parse(body);
+          } catch (error) {
+            if (options.tolerant && error instanceof UserError) return { outcome: "bad_shape", kind: "bad_shape" };
+            throw error;
+          }
+          await this.options.cache.put(url, value);
+          return { outcome: "ok", value, cached: false };
         }
         if (result.status === 401 || result.status === 403) {
           throw new UserError(
@@ -235,6 +303,7 @@ export class MusicBrainz {
           return { outcome: "rejected", status: result.status };
         }
         if (!retryable(result.status)) {
+          if (options.tolerant) return { outcome: "rejected", status: result.status };
           throw new UserError(`MusicBrainz sent an unexpected status (${result.status}). Nothing was stored for it. Run the command again later.`);
         }
         kind = `http_${result.status}`;

@@ -2,7 +2,7 @@
 
 The data side of hanna.fm. It polls Spotify every 30 minutes, imports Spotify's Extended Streaming History export, resolves items to MusicBrainz IDs, and builds the derived data the site shows.
 
-Status: in development. The export importer, the poller, item identity, the poll run records and the Spotify login helper are built.
+Status: in development. The export importer, the poller, item identity, the poll run records, the Spotify login helper, artist tags and the genre family proposal are built.
 
 ## Rules for every commit
 
@@ -259,6 +259,54 @@ Known design debt, decided when the Map is planned:
 - Two different artists with the same name share one row, because an artist's identity is its normalized name.
 - Lease times come from this computer's clock, not the database's.
 - Reading only the plays newer than the last scan.
+
+## Fetch tags
+
+```
+export SUPABASE_URL=...
+read -rs SUPABASE_SECRET_KEY; export SUPABASE_SECRET_KEY
+export MB_USER_AGENT='AppName/1.0 ( contact )'
+npm run fetch-tags [-- --limit N]
+```
+
+Run it after `resolve-items`. For every artist that resolved to a MusicBrainz ID, it asks MusicBrainz for the artist's tags and genres (`inc=tags+genres`) and stores them. `MB_USER_AGENT` is needed, as for `resolve-items`.
+
+Where it stores them (the site repository owns the tables):
+
+- `tags`: one row per tag name. A name is normalized: NUL characters and lone surrogates dropped, lower case, composed accents (so `e` plus an accent mark and the one accented letter are the same tag), every run of white space made one space, trimmed. Punctuation stays. Two spellings that become one name add their votes (never above a billion). A name over 100 characters, and a tag with no votes, is left out. At most 100 tags are kept for an artist, the ones with the most votes.
+- `artist_tags`: one row per artist, tag and source. It holds the source (`musicbrainz`), the vote count, whether MusicBrainz lists the tag as a genre, and when it was fetched. The source column also allows `lastfm`, for when an API key exists.
+- `artist_tag_fetches`: one row per artist and source. It says whether the last fetch worked, so an artist with no tags is not asked for again.
+
+When it fetches:
+
+- Each artist is fetched once. A good fetch is repeated after 90 days (`TAGS_MAX_AGE_MS`). A repeat run before then sends nothing to MusicBrainz. The cache (`mb_cache`) is written for each answer but never read for tags: a cached answer can be older than the stamp a fetch would give it (after a stop between the cache write and the tag write, say), so every fetch goes to MusicBrainz, through the same queue.
+- A failed fetch is recorded, with a fixed word for its kind (`http_503`, `timeout`, `http_404`, `bad_shape`, `too_large`, ...). Nothing is dropped. A failed refetch keeps the tags and the fetch time already stored. A tag the new answer no longer lists is removed when a refetch works.
+- A failure of MusicBrainz itself (busy, down, no answer) is tried again on every run.
+- A refusal of the artist (any status under 500 other than 200 and 429: a 404, say) or an answer this command cannot read (`bad_shape`, `too_large`) is that artist's own problem. The artist waits 2 days after the first failure, then 4, 8 and so on, never more than 90, so it is not asked for on every run. Such an artist does not make the command exit 1.
+- An answer is read as an artist when it has the artist's `id`. A missing `tags` or `genres` list is read as empty. I could not check against a live answer whether MusicBrainz ever leaves one out, so the reading is the safe one.
+- An artist never tried comes first, then the ones whose last attempt is oldest.
+
+It uses the same MusicBrainz client as `resolve-items`: the one queue (one request a second), the cache (`mb_cache`, keyed by the request URL, 90 days), the retries and the stop rules. After 5 unavailable lookups in a row, or 5 refused or unreadable ones in a row, the run stops with exit 1. A refused lookup between two unavailable ones breaks the run of unavailable ones, and the other way round. A 401 or 403 stops it too.
+
+It takes the same lock as `resolve-items` (`job_locks`, name `resolve-items`), so the two never run at once. A second run exits 3 and changes nothing.
+
+`--limit N` fetches at most N artists and prints how many remain. Exit codes: 0 done (refused artists do not count), 1 stopped or MusicBrainz was unavailable for some artists, 2 bad setting or argument, 3 another run holds the lock. Stdout is counts only: `artists`, `fresh`, `waiting`, `due`, `fetched`, `failed`, `refused`, `remaining`, `tags_stored`, `requests`, `cache_hits`. `artists` is `fresh` plus `waiting` plus `due`, `due` is `fetched` plus `failed` plus `remaining`, and `refused` is a part of `failed`. No tag, artist or ID is ever printed.
+
+## Propose genre families
+
+```
+export SUPABASE_URL=...
+read -rs SUPABASE_SECRET_KEY; export SUPABASE_SECRET_KEY
+npm run propose-families [-- --out PATH] [-- --families N] [-- --force]
+```
+
+Reads the stored tags and writes a draft `genre-families.json` for the site repository's `config/genre-families.json`. It reaches no network.
+
+- It groups tags by how often they share artists. A family starts from a tag that overlaps little with the families already started, and each other tag joins the family it overlaps most. A tag used by fewer than 2 artists says nothing about grouping and is left out. A family with fewer than 3 tags is split up into the larger families it shares artists with (or dropped), unless every family is that small.
+- It aims at 15 families (`--families N`, 1 to 99). Names and colors are placeholders (`Family 01`, `family-01`, a color from a fixed sequence). The owner renames and recolors by hand.
+- It is deterministic. The same data gives the same bytes, whatever order the rows come in.
+- It writes to `genre-families.draft.json` unless `--out` says otherwise. The repository's `.gitignore` skips `genre-families*.json`. It never replaces a file that is there unless `--force` is given, because the real file is edited by hand. It checks its own output against the site's rules before it writes.
+- Stdout is counts only: `families`, `tags`, `assigned`, `unassigned`, `rare`. Exit codes: 0 written, 1 nothing written (no tags yet, the file exists, the path cannot be written), 2 bad setting or argument.
 
 ## Local development
 

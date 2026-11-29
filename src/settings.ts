@@ -174,3 +174,43 @@ export const LATER_LOGIN_SCOPES = [
   // A later playlist picker: the list of the person's private playlists.
   "playlist-read-private",
 ] as const;
+
+/** Where a tag came from. Only MusicBrainz is fetched today. The table also allows `lastfm`, for later, with no migration. */
+export const TAG_SOURCE = "musicbrainz";
+
+/** An artist's tags are fetched again once the last good fetch is older than this: 90 days. A failed fetch is due on the next run. */
+export const TAGS_MAX_AGE_MS = 90 * 24 * 60 * 60 * 1000;
+
+/** The most tags kept for one artist, the ones with the most votes. MusicBrainz sends far fewer in practice. */
+export const TAGS_MAX_PER_ARTIST = 100;
+
+/** The most characters a tag name may hold, after it is normalized. A longer name is left out. The database refuses a longer one. */
+export const TAG_MAX_LENGTH = 100;
+
+/** The most artists fetched in one request to the database when tags are stored. */
+export const TAGS_WRITE_BATCH = 200;
+
+/** `propose-families` aims at about this many families. */
+export const FAMILIES_DEFAULT_COUNT = 15;
+
+/** `--families` may name at most this many. Two digits keep the slugs in order. */
+export const FAMILIES_MAX_COUNT = 99;
+
+/** A tag used by fewer artists than this takes no part in the proposal: it shares no artist with another tag, so it says nothing about grouping. */
+export const FAMILIES_MIN_TAG_ARTISTS = 2;
+
+/**
+ * A tag can start a family only when its overlap with every family already started is under this. The overlap is
+ * the share of artists the two tags have together that have both (Jaccard, 0 to 1). It keeps two near-copies, such as
+ * a genre and its biggest sub-genre, from starting two families.
+ */
+export const FAMILIES_ANCHOR_MAX_OVERLAP = 0.2;
+
+/** The file `propose-families` writes unless `--out` says otherwise. It is a draft: copy it to `config/genre-families.json` in the site repository. */
+export const FAMILIES_DEFAULT_OUT = "genre-families.draft.json";
+
+/**
+ * A family with fewer tags than this is merged into the family it shares the most artists with, or dropped when it shares
+ * none. It is not applied when every family is that small, so a small library still gets families.
+ */
+export const FAMILIES_MIN_FAMILY_TAGS = 3;

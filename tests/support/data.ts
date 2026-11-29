@@ -61,10 +61,28 @@ export const T1: PlayInput = { uri: uri(1), track: "SYNTH Song One", artist: "SY
 export const T2: PlayInput = { uri: uri(2), track: "SYNTH Song Two", artist: "SYNTH Artist A", album: "SYNTH Album A" };
 export const T3: PlayInput = { uri: uri(3), track: "SYNTH Song Three", artist: "SYNTH Artist B", album: "SYNTH Album B" };
 
+export type ArtistSpec = { name: string; mbid: string };
+
+/** Adds a resolved artist item for each spec, and returns each one's row id with its name and mbid. */
+export async function addArtists(db: SupabaseClient, specs: ArtistSpec[]): Promise<(ArtistSpec & { id: number })[]> {
+  const added: (ArtistSpec & { id: number })[] = [];
+  for (const spec of specs) {
+    const { data, error } = await db
+      .from("items")
+      .insert({ kind: "artist", name: spec.name, source_key: spec.name.toLowerCase(), state: "resolved", mbid: spec.mbid, resolved_at: new Date().toISOString() })
+      .select("id")
+      .single();
+    if (error) throw new Error(`could not add an artist: ${error.code}`);
+    added.push({ ...spec, id: (data as { id: number }).id });
+  }
+  return added;
+}
+
 /** Empties every table the resolver reads or writes, so each test starts from nothing. */
 export async function clearTables(db: SupabaseClient): Promise<void> {
   for (const [table, column, empty] of [
     ["items", "id", 0],
+    ["tags", "id", 0],
     ["mb_cache", "request_hash", ""],
     ["plays", "id", 0],
     ["job_locks", "name", ""],

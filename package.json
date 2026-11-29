@@ -11,6 +11,8 @@
     "import-export": "tsx src/cli.ts import-export",
     "poll": "tsx src/cli.ts poll",
     "resolve-items": "tsx src/cli.ts resolve-items",
+    "fetch-tags": "tsx src/cli.ts fetch-tags",
+    "propose-families": "tsx src/cli.ts propose-families",
     "set-state": "tsx src/cli.ts set-state",
     "spotify-login": "tsx src/cli.ts spotify-login",
     "schema:sync": "tsx src/schema-sync.ts",
