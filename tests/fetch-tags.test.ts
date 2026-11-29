@@ -282,6 +282,19 @@ describe("a failed fetch", () => {
     expect((await run(() => ({ status: 404 }))).calls).toHaveLength(1);
   });
 
+  it.each([204, 302, 404])("waits after a %s, the same as after any other refusal", async (status) => {
+    const [a] = await addArtists(db, [A]);
+    const first = await run(() => ({ status }));
+    expect(first.counts).toMatchObject({ failed: 1, refused: 1 });
+
+    const second = await run(fromTable(TABLE));
+
+    expect(second.calls).toHaveLength(0);
+    expect(second.counts).toMatchObject({ waiting: 1, due: 0 });
+    await ageAttempt(a!.id, 2.1);
+    expect((await run(fromTable(TABLE))).calls).toHaveLength(1);
+  });
+
   it("caps the wait at 90 days", async () => {
     const [a] = await addArtists(db, [A]);
     await db.from("artist_tag_fetches").insert({
@@ -428,7 +441,7 @@ describe("a refetch after 90 days", () => {
 });
 
 describe("the cache", () => {
-  it("answers a lookup that is due but already cached, with no request", async () => {
+  it("is never read for tags: a lookup that is due is sent to MusicBrainz even when the cache holds an answer", async () => {
     const [a] = await addArtists(db, [A]);
     await run(fromTable(TABLE));
     await db.from("artist_tag_fetches").delete().eq("artist_id", a!.id);
@@ -436,9 +449,32 @@ describe("the cache", () => {
 
     const { calls, counts } = await run(fromTable(TABLE));
 
-    expect(calls).toHaveLength(0);
-    expect(counts).toMatchObject({ fetched: 1, requests: 0, cache_hits: 1 });
+    expect(calls).toHaveLength(1);
+    expect(counts).toMatchObject({ fetched: 1, requests: 1, cache_hits: 0 });
     expect((await links(a!.id)).length).toBe(2);
+  });
+
+  it("cannot stamp old tags as new after a stop between the cache write and the tag write", async () => {
+    // A crash left an old answer in the cache and no fetch record. The next run must not take that answer as today's.
+    const [a] = await addArtists(db, [A]);
+    await run(fromTable(TABLE));
+    await db.from("artist_tag_fetches").delete().eq("artist_id", a!.id);
+    await db.from("artist_tags").delete().eq("artist_id", a!.id);
+    const old = new Date(Date.now() - 80 * DAY_MS).toISOString();
+    await db.from("mb_cache").update({ fetched_at: old }).not("request_hash", "is", null);
+    const current: TagTable = { [A.mbid]: { tags: [{ name: "shoegaze", count: 6 }] } };
+
+    const { calls } = await run(fromTable(current));
+
+    expect(calls).toHaveLength(1);
+    expect(await links(a!.id)).toEqual([{ name: "shoegaze", votes: 6, genre: false }]);
+  });
+
+  it("is still written, so the answer is kept", async () => {
+    await addArtists(db, [A]);
+    await run(fromTable(TABLE));
+    const { data } = await db.from("mb_cache").select("candidates");
+    expect(data).toHaveLength(1);
   });
 });
 
@@ -529,6 +565,7 @@ describe("the run's limits", () => {
     ["a vote count over a billion", { status: 200, body: { id: A.mbid, tags: [{ name: "rock", count: 2e9 }] } }, "bad_shape"],
     ["an error body with status 200", { status: 200, body: { error: "Not Found" } }, "bad_shape"],
     ["a redirect status", { status: 302 }, "http_302"],
+    ["a success status that is not 200", { status: 204 }, "http_204"],
   ] as [string, FetchReply, string][])("records %s as %s and goes on", async (_label, reply, kind) => {
     const [a, b] = await addArtists(db, [A, B]);
     const { counts, outcome } = await run((call, count) => (call.path.endsWith(A.mbid) ? reply : fromTable(TABLE)(call, count)));

@@ -76,13 +76,14 @@ export type FetchTagsOptions = {
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
- * A failure kind that is the artist's own problem, not MusicBrainz's: a refusal (any 3xx or 4xx status except 429, which
- * is a busy server) or an answer that cannot be read. Trying again at once changes nothing, so these wait.
+ * A failure kind that is the artist's own problem, not MusicBrainz's: a refusal (any status below 500 except 200 and 429:
+ * 1xx, 2xx other than 200, 3xx, 4xx. A 429 is a busy server, and a 5xx is retried and ends as a failure of MusicBrainz)
+ * or an answer that cannot be read. This matches what `MusicBrainz.artistTags` reports as `rejected`. Trying again at once changes nothing, so these wait.
  */
 export function isRefusal(kind: string | null): boolean {
   if (kind === null) return false;
   if (kind === "bad_shape" || kind === "too_large") return true;
-  const match = /^http_([34]\d\d)$/.exec(kind);
+  const match = /^http_([1-4]\d\d)$/.exec(kind);
   return match !== null && match[1] !== "429";
 }
 
@@ -108,11 +109,6 @@ function standing(state: FetchState | undefined, nowMs: number): Standing {
   return nowMs - new Date(state.fetched_at).getTime() > TAGS_MAX_AGE_MS ? "due" : "fresh";
 }
 
-/** A refetch of an artist that has had a good fetch must not be served from the cache, whatever the cache's age. */
-function isRefetch(state: FetchState | undefined): boolean {
-  return state !== undefined && state.fetched_at !== null;
-}
-
 /**
  * Fetches the genre and style tags of every artist that resolved to a MusicBrainz ID, and stores them.
  * Every request goes through the one MusicBrainz client, so it keeps the one queue (one request a second), the cache and
@@ -122,7 +118,7 @@ function isRefetch(state: FetchState | undefined): boolean {
  * fixed word for its kind: nothing is dropped, and a failed refetch keeps the tags already stored. When MusicBrainz was
  * at fault (busy, down, no answer) the artist is due again on the next run. When it refused the artist or sent an answer
  * that cannot be read, the artist waits 2 days, doubling with each failure up to 90, so one bad artist is not asked for on
- * every run. A refetch skips the cache, so a long cache can never stamp old tags as new. Artists never tried come first,
+ * every run. The cache is written but never read for tags, so no old answer can be stamped as new. Artists never tried come first,
  * then the ones whose last attempt is oldest.
  *
  * The run stops, with a UserError, on a 401 or 403, a lost lock, and after RESOLVE_MAX_CONSECUTIVE_UNAVAILABLE artists in
@@ -163,7 +159,9 @@ export async function fetchArtistTags(
       processed += 1;
       await options.heartbeat?.();
 
-      const result = await musicbrainz.artistTags(target.mbid, { refresh: isRefetch(states.get(target.id)) });
+      const result = // The cache is never read: a cached answer may be older than the stamp this fetch would give it, as after a stop
+      // between the cache write and the tag write. It is still written, so the answer is kept.
+      await musicbrainz.artistTags(target.mbid, { refresh: true });
       const at = new Date().toISOString();
 
       if (result.outcome === "unavailable") {

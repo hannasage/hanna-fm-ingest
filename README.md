@@ -279,10 +279,10 @@ Where it stores them (the site repository owns the tables):
 
 When it fetches:
 
-- Each artist is fetched once. A good fetch is repeated after 90 days (`TAGS_MAX_AGE_MS`). A repeat run before then sends nothing to MusicBrainz. A refetch skips the cache, so a longer cache can never stamp old tags as new.
+- Each artist is fetched once. A good fetch is repeated after 90 days (`TAGS_MAX_AGE_MS`). A repeat run before then sends nothing to MusicBrainz. The cache (`mb_cache`) is written for each answer but never read for tags: a cached answer can be older than the stamp a fetch would give it (after a stop between the cache write and the tag write, say), so every fetch goes to MusicBrainz, through the same queue.
 - A failed fetch is recorded, with a fixed word for its kind (`http_503`, `timeout`, `http_404`, `bad_shape`, `too_large`, ...). Nothing is dropped. A failed refetch keeps the tags and the fetch time already stored. A tag the new answer no longer lists is removed when a refetch works.
 - A failure of MusicBrainz itself (busy, down, no answer) is tried again on every run.
-- A refusal of the artist (a 404, say) or an answer this command cannot read (`bad_shape`, `too_large`) is that artist's own problem. The artist waits 2 days after the first failure, then 4, 8 and so on, never more than 90, so it is not asked for on every run. Such an artist does not make the command exit 1.
+- A refusal of the artist (any status under 500 other than 200 and 429: a 404, say) or an answer this command cannot read (`bad_shape`, `too_large`) is that artist's own problem. The artist waits 2 days after the first failure, then 4, 8 and so on, never more than 90, so it is not asked for on every run. Such an artist does not make the command exit 1.
 - An answer is read as an artist when it has the artist's `id`. A missing `tags` or `genres` list is read as empty. I could not check against a live answer whether MusicBrainz ever leaves one out, so the reading is the safe one.
 - An artist never tried comes first, then the ones whose last attempt is oldest.
 
