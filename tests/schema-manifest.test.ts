@@ -77,4 +77,13 @@ describe("vendored migrations", () => {
     expect(hardening).not.toMatch(/\bgrant\b/i);
     expect(hardening).not.toMatch(/drop table/i);
   });
+
+  it("hold the tags check escapes migration last, with no invisible or non-ASCII character", () => {
+    const files = readdirSync(migrations).filter((name) => name.endsWith(".sql")).sort();
+    expect(files.indexOf("20261124020000_tags_check_escapes.sql")).toBeGreaterThan(files.indexOf("20261124010000_tags_hardening.sql"));
+    const escapes = readFileSync(join(migrations, "20261124020000_tags_check_escapes.sql"), "utf8");
+    expect([...escapes].filter((char) => char !== "\n" && (char.codePointAt(0)! < 0x20 || char.codePointAt(0)! > 0x7e))).toEqual([]);
+    expect(escapes).toContain("\\u00a0");
+    expect(escapes).toContain("drop constraint if exists tags_name_check");
+  });
 });
