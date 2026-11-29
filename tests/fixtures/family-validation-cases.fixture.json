@@ -82,7 +82,24 @@
      {
       "slug": "family-01",
       "name": "Family 01",
-      "color": "#A1B2C3",
+      "color": "#3A7BD5",
+      "tags": [
+       "rock",
+       "indie rock"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "a grey that reaches 3:1 on both pages",
+   "valid": true,
+   "value": {
+    "families": [
+     {
+      "slug": "family-01",
+      "name": "Family 01",
+      "color": "#777",
       "tags": [
        "rock",
        "indie rock"
@@ -474,6 +491,167 @@
       "tags": [
        "rock",
        "indie rock"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "white, which is too faint on the light page",
+   "valid": false,
+   "value": {
+    "families": [
+     {
+      "slug": "family-01",
+      "name": "Family 01",
+      "color": "#ffffff",
+      "tags": [
+       "rock",
+       "indie rock"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "black, which is too dark on the dark page",
+   "valid": false,
+   "value": {
+    "families": [
+     {
+      "slug": "family-01",
+      "name": "Family 01",
+      "color": "#000000",
+      "tags": [
+       "rock",
+       "indie rock"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "a light grey, too faint on the light page",
+   "valid": false,
+   "value": {
+    "families": [
+     {
+      "slug": "family-01",
+      "name": "Family 01",
+      "color": "#c0c0c0",
+      "tags": [
+       "rock",
+       "indie rock"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "a dark grey, too dark on the dark page",
+   "valid": false,
+   "value": {
+    "families": [
+     {
+      "slug": "family-01",
+      "name": "Family 01",
+      "color": "#222222",
+      "tags": [
+       "rock",
+       "indie rock"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "a 3 digit green under 3:1 on the light page",
+   "valid": false,
+   "value": {
+    "families": [
+     {
+      "slug": "family-01",
+      "name": "Family 01",
+      "color": "#2a8",
+      "tags": [
+       "rock",
+       "indie rock"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "a pale blue under 3:1 on the light page",
+   "valid": false,
+   "value": {
+    "families": [
+     {
+      "slug": "family-01",
+      "name": "Family 01",
+      "color": "#A1B2C3",
+      "tags": [
+       "rock",
+       "indie rock"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "the light page color itself",
+   "valid": false,
+   "value": {
+    "families": [
+     {
+      "slug": "family-01",
+      "name": "Family 01",
+      "color": "#e9ecec",
+      "tags": [
+       "rock",
+       "indie rock"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "the dark page color itself",
+   "valid": false,
+   "value": {
+    "families": [
+     {
+      "slug": "family-01",
+      "name": "Family 01",
+      "color": "#0f1213",
+      "tags": [
+       "rock",
+       "indie rock"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "one failing color among good ones",
+   "valid": false,
+   "value": {
+    "families": [
+     {
+      "slug": "family-01",
+      "name": "Family 01",
+      "color": "#3a7bd5",
+      "tags": [
+       "rock",
+       "indie rock"
+      ]
+     },
+     {
+      "slug": "family-02",
+      "name": "Family 01",
+      "color": "#ffffff",
+      "tags": [
+       "jazz"
       ]
      }
     ]

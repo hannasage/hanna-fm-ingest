@@ -9,7 +9,15 @@ import {
   proposeFamilies,
   type FamiliesFile,
 } from "../src/families.ts";
-import { FAMILIES_DEFAULT_COUNT, FAMILIES_MIN_FAMILY_TAGS, FAMILIES_MIN_TAG_ARTISTS } from "../src/settings.ts";
+import { contrastRatio, hexToHue, hueDistance } from "../src/color.ts";
+import {
+  FAMILIES_DEFAULT_COUNT,
+  FAMILIES_MIN_CONTRAST,
+  FAMILIES_MIN_FAMILY_TAGS,
+  FAMILIES_MIN_TAG_ARTISTS,
+  PAGE_BACKGROUNDS,
+  SELECTED_DOT_COLORS,
+} from "../src/settings.ts";
 import { readTagFixture, useOf } from "./support/tag-fixture.ts";
 
 const fixture = readTagFixture();
@@ -252,8 +260,27 @@ describe("placeholderColor", () => {
     for (const color of colors) expect(color).toMatch(/^#[0-9a-f]{6}$/);
   });
 
+  it("reaches 3:1 on the light and the dark page, for the first hundred", () => {
+    expect(FAMILIES_MIN_CONTRAST).toBe(3);
+    for (let index = 0; index < 100; index += 1) {
+      const color = placeholderColor(index);
+      expect(contrastRatio(color, PAGE_BACKGROUNDS.light), `${index} on the light page`).toBeGreaterThanOrEqual(3);
+      expect(contrastRatio(color, PAGE_BACKGROUNDS.dark), `${index} on the dark page`).toBeGreaterThanOrEqual(3);
+    }
+  });
+
+  it("keeps the first fifteen apart in hue, and away from the selected-dot orange", () => {
+    const colors = Array.from({ length: 15 }, (_, index) => placeholderColor(index));
+    for (const color of colors) {
+      for (const signal of SELECTED_DOT_COLORS) expect(hueDistance(hexToHue(color), hexToHue(signal)), color).toBeGreaterThanOrEqual(25);
+    }
+    colors.forEach((first, index) => {
+      for (const second of colors.slice(index + 1)) expect(hueDistance(hexToHue(first), hexToHue(second)), `${first} ${second}`).toBeGreaterThanOrEqual(10);
+    });
+  });
+
   it("keeps the first three colors fixed, so a draft never changes by accident", () => {
-    expect([0, 1, 2].map(placeholderColor)).toEqual(["#c24747", "#47c26b", "#8f47c2"]);
+    expect([0, 1, 2].map(placeholderColor)).toEqual(["#1f843c", "#9c4bd5", "#80731e"]);
   });
 });
 
@@ -273,6 +300,18 @@ describe("problemsIn", () => {
     const other = site ? join(site, "tests", "fixtures", "family-validation-cases.fixture.json") : "";
     if (!site || !existsSync(other)) return;
     expect(readFileSync(other, "utf8")).toBe(readFileSync(path, "utf8"));
+  });
+
+  it("names the family, the color, the ratio and the page when a color is under 3:1", () => {
+    const family = { slug: "family-07", name: "Family 07", color: "#c0c0c0", tags: ["a"] };
+    const problems = problemsIn({ families: [family] });
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toContain("family-07");
+    expect(problems[0]).toContain("#c0c0c0");
+    expect(problems[0]).toMatch(/\d\.\d\d:1/);
+    expect(problems[0]).toMatch(/light/);
+    expect(problems[0]).toContain(PAGE_BACKGROUNDS.light);
+    expect(problemsIn({ families: [{ ...family, color: "#222222" }] })[0]).toMatch(/dark/);
   });
 
   it("names the problem in plain words", () => {

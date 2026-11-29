@@ -214,3 +214,31 @@ export const FAMILIES_DEFAULT_OUT = "genre-families.draft.json";
  * none. It is not applied when every family is that small, so a small library still gets families.
  */
 export const FAMILIES_MIN_FAMILY_TAGS = 3;
+
+/**
+ * The page backgrounds of the site, light and dark: `--bg` in the site repository's `src/app/globals.css`. A family color
+ * must reach FAMILIES_MIN_CONTRAST against both. The site owns the values and this is a copy, so a test compares it with
+ * a site clone when HANNA_FM_PATH is set.
+ */
+export const PAGE_BACKGROUNDS = { light: "#e9ecec", dark: "#0f1213" } as const;
+
+/** The map's selected-dot orange, light and dark: `--signal` in the same stylesheet. A family color keeps clear of its hue. */
+export const SELECTED_DOT_COLORS = ["#b4380a", "#ff8a4c"] as const;
+
+/** The least contrast a family color must have against each page background: 3:1, the WCAG 2 figure for graphics. */
+export const FAMILIES_MIN_CONTRAST = 3;
+
+/** The saturation of every placeholder family color. */
+export const FAMILIES_COLOR_SATURATION = 0.62;
+
+/**
+ * The relative luminance of every placeholder family color. About 0.17 gives close to 4:1 against both pages
+ * (the light page has 0.83, the dark 0.006), so each color clears 3:1 on both with room to spare.
+ */
+export const FAMILIES_COLOR_LUMINANCE = 0.17;
+
+/** The golden angle, in degrees. Stepping the hue by it keeps neighbors apart however many families there are. */
+export const FAMILIES_HUE_STEP = 137.508;
+
+/** A placeholder hue within this many degrees of the selected-dot orange is skipped. */
+export const FAMILIES_ORANGE_CLEARANCE = 28;

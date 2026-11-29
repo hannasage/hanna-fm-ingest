@@ -1,5 +1,13 @@
+import { colorWithLuminance, contrastRatio, hexToHue, hueDistance } from "./color.ts";
 import {
   FAMILIES_ANCHOR_MAX_OVERLAP,
+  FAMILIES_COLOR_LUMINANCE,
+  FAMILIES_COLOR_SATURATION,
+  FAMILIES_HUE_STEP,
+  FAMILIES_MIN_CONTRAST,
+  FAMILIES_ORANGE_CLEARANCE,
+  PAGE_BACKGROUNDS,
+  SELECTED_DOT_COLORS,
   FAMILIES_DEFAULT_COUNT,
   FAMILIES_MIN_FAMILY_TAGS,
   FAMILIES_MIN_TAG_ARTISTS,
@@ -171,26 +179,18 @@ export function proposeFamilies(use: TagUse, options: ProposeOptions = {}): { fi
 
 /**
  * A placeholder color for the family at `index`, as `#rrggbb`. The hue steps by the golden angle, so neighbors differ
- * and any number of families stay apart. The owner replaces these by hand.
+ * and any number of families stay apart, and a hue near the map's selected-dot orange is skipped. Saturation and relative
+ * luminance are fixed, so every color reaches 3:1 against both page backgrounds. The owner replaces these by hand.
  */
 export function placeholderColor(index: number): string {
-  const hue = (index * 137.508) % 360;
-  const saturation = 0.5;
-  const lightness = 0.52;
-  const chroma = (1 - Math.abs(2 * lightness - 1)) * saturation;
-  const part = chroma * (1 - Math.abs(((hue / 60) % 2) - 1));
-  const match = lightness - chroma / 2;
-  const sector = Math.floor(hue / 60);
-  const [r, g, b] = [
-    [chroma, part, 0],
-    [part, chroma, 0],
-    [0, chroma, part],
-    [0, part, chroma],
-    [part, 0, chroma],
-    [chroma, 0, part],
-  ][sector]!;
-  const hex = (value: number): string => Math.round((value + match) * 255).toString(16).padStart(2, "0");
-  return `#${hex(r!)}${hex(g!)}${hex(b!)}`;
+  const signals = SELECTED_DOT_COLORS.map(hexToHue);
+  let accepted = -1;
+  for (let step = 0; ; step += 1) {
+    const hue = (step * FAMILIES_HUE_STEP) % 360;
+    if (signals.some((signal) => hueDistance(hue, signal) < FAMILIES_ORANGE_CLEARANCE)) continue;
+    accepted += 1;
+    if (accepted === index) return colorWithLuminance(hue, FAMILIES_COLOR_SATURATION, FAMILIES_COLOR_LUMINANCE);
+  }
 }
 
 /** The file as it is written: two-space indents, keys in a fixed order, one newline at the end. */
@@ -225,7 +225,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> => typeof va
  *
  * The rules: an object with a non-empty `families` list; each family an object with only the keys slug, name, color and
  * tags; a unique slug of lower case letters and digits with single hyphens; a name that is not blank; a hex color (`#rgb`
- * or `#rrggbb`); a list of tags, each text that is already normalized (`normalizeTag`), not empty, at most
+ * or `#rrggbb`) that reaches FAMILIES_MIN_CONTRAST (3:1) against both PAGE_BACKGROUNDS; a list of tags, each text that is already normalized (`normalizeTag`), not empty, at most
  * TAG_MAX_LENGTH characters, and in one family only, once.
  */
 export function problemsIn(value: unknown): string[] {
@@ -246,6 +246,18 @@ export function problemsIn(value: unknown): string[] {
     else slugs.add(slug);
     if (typeof name !== "string" || name.trim() === "") problems.push(`families[${index}]: name must not be empty.`);
     if (typeof color !== "string" || !HEX_COLOR.test(color)) problems.push(`families[${index}]: color must be a hex color.`);
+    else {
+      for (const theme of ["light", "dark"] as const) {
+        const ratio = contrastRatio(color, PAGE_BACKGROUNDS[theme]);
+        // Rounded down, so a color just under the line never shows as "3.00:1".
+        if (ratio < FAMILIES_MIN_CONTRAST) {
+          const who = typeof slug === "string" ? `${slug}` : `families[${index}]`;
+          problems.push(
+            `${who}: color ${color} has a contrast of ${(Math.floor(ratio * 100) / 100).toFixed(2)}:1 against the ${theme} page background ${PAGE_BACKGROUNDS[theme]}, and ${FAMILIES_MIN_CONTRAST}:1 is needed.`,
+          );
+        }
+      }
+    }
     if (!Array.isArray(tags)) {
       problems.push(`families[${index}]: tags must be a list.`);
       return;
