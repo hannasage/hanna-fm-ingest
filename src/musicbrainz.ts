@@ -1,5 +1,6 @@
 import { UserError } from "./files.ts";
 import { readCandidates, type Candidate } from "./matching.ts";
+import { parseArtistTags, readTagList, type ArtistTag } from "./tags.ts";
 import {
   MB_BACKOFF_BASE_MS,
   MB_MATCH_FETCH_LIMIT,
@@ -11,12 +12,13 @@ import {
 } from "./settings.ts";
 
 /**
- * Every answer MusicBrainz gave, kept by request, as the parsed candidates and never the whole body.
+ * Every answer MusicBrainz gave, kept by request, as what the command read from it (the parsed candidates of a
+ * search, or the parsed tags of an artist) and never the whole body.
  * `get` returns undefined for a request never seen, or seen too long ago.
  */
 export type Cache = {
   get(url: string): Promise<unknown>;
-  put(url: string, candidates: Candidate[]): Promise<void>;
+  put(url: string, value: unknown): Promise<void>;
   remove(url: string): Promise<void>;
 };
 
@@ -79,6 +81,19 @@ export type SearchResult =
   | { outcome: "ok"; candidates: Candidate[]; cached: boolean }
   | { outcome: "unavailable"; kind: string }
   | { outcome: "rejected"; status: number };
+
+/** The tags of one artist, or the reason there are none. Same three outcomes as a search. */
+export type TagsResult =
+  | { outcome: "ok"; tags: ArtistTag[]; cached: boolean }
+  | { outcome: "unavailable"; kind: string }
+  | { outcome: "rejected"; status: number };
+
+/** How a request's answer is read, and how a cached one is read back. Either throws a UserError on the wrong shape. */
+type Reader<T> = { parse: (body: unknown) => T; fromCache: (cached: unknown) => T };
+
+type Answer<T> = { outcome: "ok"; value: T; cached: boolean } | { outcome: "unavailable"; kind: string } | { outcome: "rejected"; status: number };
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 type Attempt =
   | { type: "response"; status: number; text: string | null; retryAfterMs: number | undefined }
@@ -192,13 +207,39 @@ export class MusicBrainz {
   async search(entity: SearchEntity, query: string, parse: (body: unknown) => Candidate[]): Promise<SearchResult> {
     const params = new URLSearchParams({ query, fmt: "json", limit: String(MB_MATCH_FETCH_LIMIT) });
     const url = `${this.base}/${entity}?${params.toString()}`;
+    const answer = await this.request(url, { parse, fromCache: readCandidates });
+    return answer.outcome === "ok" ? { outcome: "ok", candidates: answer.value, cached: answer.cached } : answer;
+  }
 
+  /**
+   * Looks up one artist by its MusicBrainz ID with `inc=tags+genres`, through the same queue, cache and retries as a
+   * search. The cached value is the parsed tag list. Throws a UserError for what `search` throws one for, and for an id
+   * that is not a UUID, so an id can never change the path or the query of the request.
+   */
+  async artistTags(mbid: string): Promise<TagsResult> {
+    if (!UUID.test(mbid)) throw new UserError("An artist's MusicBrainz ID is not a UUID, so no tags were asked for.");
+    // MusicBrainz joins the parts of `inc` with a plus sign, and the plus stays as it is: URLSearchParams would write %2B.
+    const url = `${this.base}/artist/${mbid.toLowerCase()}?inc=tags+genres&fmt=json`;
+    const answer = await this.request(url, { parse: parseArtistTags, fromCache: readTagList });
+    return answer.outcome === "ok" ? { outcome: "ok", tags: answer.value, cached: answer.cached } : answer;
+  }
+
+  /**
+   * One request to a URL through the cache, the queue, and the retries.
+   *
+   * `reader.parse` turns an answer into what is cached, and throws a UserError when the answer has the wrong shape.
+   * Only the value of an answer that parses is cached.
+   *
+   * Throws a UserError for what no later item can fix: a 401 or 403, an answer that is not JSON, in the wrong
+   * shape, or over MB_MAX_RESPONSE_BYTES, and any other unexpected status.
+   */
+  private async request<T>(url: string, reader: Reader<T>): Promise<Answer<T>> {
     const cached = await this.options.cache.get(url);
     if (cached !== undefined) {
       try {
-        const candidates = readCandidates(cached);
+        const value = reader.fromCache(cached);
         this.cacheHits += 1;
-        return { outcome: "ok", candidates, cached: true };
+        return { outcome: "ok", value, cached: true };
       } catch {
         // A row in a shape this command does not read is dropped, and the answer is fetched again.
         await this.options.cache.remove(url);
@@ -222,9 +263,9 @@ export class MusicBrainz {
           } catch {
             throw new UserError("MusicBrainz sent an answer that is not JSON. Nothing was stored for it. Run the command again later.");
           }
-          const candidates = parse(body);
-          await this.options.cache.put(url, candidates);
-          return { outcome: "ok", candidates, cached: false };
+          const value = reader.parse(body);
+          await this.options.cache.put(url, value);
+          return { outcome: "ok", value, cached: false };
         }
         if (result.status === 401 || result.status === 403) {
           throw new UserError(

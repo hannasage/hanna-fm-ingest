@@ -1,0 +1,217 @@
+import { FAMILIES_ANCHOR_MAX_OVERLAP, FAMILIES_DEFAULT_COUNT, FAMILIES_MIN_TAG_ARTISTS } from "./settings.ts";
+
+/** One genre family, as the site repository's `config/genre-families.json` holds it. The owner renames and recolors by hand. */
+export type Family = { slug: string; name: string; color: string; tags: string[] };
+
+export type FamiliesFile = { families: Family[] };
+
+/** Counts of one proposal. Nothing else about the data leaves the command. */
+export type ProposalReport = {
+  /** Families proposed. */
+  families: number;
+  /** Tags that took part: each is used by at least FAMILIES_MIN_TAG_ARTISTS artists. */
+  tags: number;
+  /** Tags placed in a family. */
+  assigned: number;
+  /** Tags left out because they share no artist with any family. */
+  unassigned: number;
+  /** Tags left out of the proposal because too few artists use them. */
+  rare: number;
+};
+
+/** The names of the tags with the artists that carry each, as the proposal reads them. Artists are told apart by a whole number. */
+export type TagUse = ReadonlyMap<string, ReadonlySet<number>>;
+
+export type ProposeOptions = { count?: number; minArtists?: number };
+
+const byName = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
+/** How many artists two sets share. It walks the smaller set. */
+function shared(a: ReadonlySet<number>, b: ReadonlySet<number>): number {
+  const [small, large] = a.size <= b.size ? [a, b] : [b, a];
+  let both = 0;
+  for (const artist of small) if (large.has(artist)) both += 1;
+  return both;
+}
+
+/** Of all the artists that carry either tag, the share that carry both: 0 for no overlap, 1 for the same artists. */
+function jaccard(a: ReadonlySet<number>, b: ReadonlySet<number>): number {
+  const both = shared(a, b);
+  return both === 0 ? 0 : both / (a.size + b.size - both);
+}
+
+/**
+ * Groups tags into about `count` families by how often they share artists. It is deterministic: the same data gives the
+ * same families in the same order, whatever order the data comes in, because every choice is broken by the tag's name.
+ *
+ * 1. A tag takes part when at least `minArtists` artists carry it. Tags are taken most-used first, then by name.
+ * 2. Each family starts from an anchor, a tag whose overlap with every earlier anchor is under
+ *    FAMILIES_ANCHOR_MAX_OVERLAP. If too few such tags exist, the most-used tags left fill the count.
+ * 3. Every other tag joins the anchor it overlaps most (the earlier anchor on a tie).
+ * 4. A tag that overlaps no anchor joins the family whose members, together, carry the biggest share of the tag's
+ *    artists. A tag that still shares no artist with any family is left out.
+ *
+ * Names and colors are placeholders: `Family 01` with the slug `family-01`, and a color from `placeholderColor`.
+ */
+export function proposeFamilies(use: TagUse, options: ProposeOptions = {}): { file: FamiliesFile; report: ProposalReport } {
+  const count = options.count ?? FAMILIES_DEFAULT_COUNT;
+  const minArtists = options.minArtists ?? FAMILIES_MIN_TAG_ARTISTS;
+
+  const tags = [...use.entries()]
+    .filter(([, artists]) => artists.size >= minArtists)
+    .map(([name, artists]) => ({ name, artists }))
+    .sort((a, b) => b.artists.size - a.artists.size || byName(a.name, b.name));
+  const rare = use.size - tags.length;
+  const wanted = Math.min(count, tags.length);
+
+  // Anchors: spread out first, then the most used of what is left.
+  const anchors: number[] = [];
+  for (let index = 0; index < tags.length && anchors.length < wanted; index += 1) {
+    const candidate = tags[index]!;
+    if (anchors.every((anchor) => jaccard(candidate.artists, tags[anchor]!.artists) < FAMILIES_ANCHOR_MAX_OVERLAP)) anchors.push(index);
+  }
+  if (anchors.length < wanted) {
+    const taken = new Set(anchors);
+    for (let index = 0; index < tags.length && anchors.length < wanted; index += 1) if (!taken.has(index)) anchors.push(index);
+    anchors.sort((a, b) => a - b);
+  }
+
+  const members: number[][] = anchors.map((anchor) => [anchor]);
+  const placed = new Set(anchors);
+  const homeless: number[] = [];
+  tags.forEach((tag, index) => {
+    if (placed.has(index)) return;
+    let best = -1;
+    let bestScore = 0;
+    anchors.forEach((anchor, family) => {
+      const score = jaccard(tag.artists, tags[anchor]!.artists);
+      if (score > bestScore) {
+        best = family;
+        bestScore = score;
+      }
+    });
+    if (best < 0) homeless.push(index);
+    else {
+      members[best]!.push(index);
+      placed.add(index);
+    }
+  });
+
+  // Second pass: the artists of each family's members, together.
+  const reach = members.map((family) => {
+    const artists = new Set<number>();
+    for (const member of family) for (const artist of tags[member]!.artists) artists.add(artist);
+    return artists;
+  });
+  let unassigned = 0;
+  for (const index of homeless) {
+    const tag = tags[index]!;
+    let best = -1;
+    let bestScore = 0;
+    reach.forEach((artists, family) => {
+      const score = shared(tag.artists, artists) / tag.artists.size;
+      if (score > bestScore) {
+        best = family;
+        bestScore = score;
+      }
+    });
+    if (best < 0) unassigned += 1;
+    else members[best]!.push(index);
+  }
+
+  const families = members.map((family, position): Family => {
+    const number = String(position + 1).padStart(2, "0");
+    const names = family
+      .map((index) => tags[index]!)
+      .sort((a, b) => b.artists.size - a.artists.size || byName(a.name, b.name))
+      .map((tag) => tag.name);
+    return { slug: `family-${number}`, name: `Family ${number}`, color: placeholderColor(position), tags: names };
+  });
+  const assigned = families.reduce((sum, family) => sum + family.tags.length, 0);
+  return { file: { families }, report: { families: families.length, tags: tags.length, assigned, unassigned, rare } };
+}
+
+/**
+ * A placeholder color for the family at `index`, as `#rrggbb`. The hue steps by the golden angle, so neighbors differ
+ * and any number of families stay apart. The owner replaces these by hand.
+ */
+export function placeholderColor(index: number): string {
+  const hue = (index * 137.508) % 360;
+  const saturation = 0.5;
+  const lightness = 0.52;
+  const chroma = (1 - Math.abs(2 * lightness - 1)) * saturation;
+  const part = chroma * (1 - Math.abs(((hue / 60) % 2) - 1));
+  const match = lightness - chroma / 2;
+  const sector = Math.floor(hue / 60);
+  const [r, g, b] = [
+    [chroma, part, 0],
+    [part, chroma, 0],
+    [0, chroma, part],
+    [0, part, chroma],
+    [part, 0, chroma],
+    [chroma, 0, part],
+  ][sector]!;
+  const hex = (value: number): string => Math.round((value + match) * 255).toString(16).padStart(2, "0");
+  return `#${hex(r!)}${hex(g!)}${hex(b!)}`;
+}
+
+/** The file as it is written: two-space indents, keys in a fixed order, one newline at the end. */
+export function formatFamiliesFile(file: FamiliesFile): string {
+  const families = file.families.map(({ slug, name, color, tags }) => ({ slug, name, color, tags }));
+  return `${JSON.stringify({ families }, null, 2)}\n`;
+}
+
+/** Counts only. No tag name goes in this report. */
+export function formatFamiliesReport(report: ProposalReport): string {
+  return [
+    `families: ${report.families}`,
+    `tags: ${report.tags}`,
+    `assigned: ${report.assigned}`,
+    `unassigned: ${report.unassigned}`,
+    `rare: ${report.rare}`,
+    "",
+  ].join("\n");
+}
+
+const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const HEX_COLOR = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
+
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+
+/**
+ * What is wrong with a families file, in plain lines. An empty list means it is valid. The command checks its own
+ * output with this before it writes, so it can never write a file the site's validator would refuse. The site
+ * repository holds the validator of record (`validateGenreFamilies`); this is the same set of rules.
+ */
+export function problemsIn(value: unknown): string[] {
+  if (!isRecord(value) || !Array.isArray(value.families)) return ["The file must be an object with a `families` list."];
+  const problems: string[] = [];
+  const slugs = new Set<string>();
+  const owners = new Map<string, number>();
+  value.families.forEach((entry: unknown, index) => {
+    if (!isRecord(entry)) {
+      problems.push(`families[${index}]: a family must be an object.`);
+      return;
+    }
+    const { slug, name, color, tags } = entry;
+    if (typeof slug !== "string" || !SLUG.test(slug)) problems.push(`families[${index}]: slug is not valid.`);
+    else if (slugs.has(slug)) problems.push(`slug "${slug}" is used more than once.`);
+    else slugs.add(slug);
+    if (typeof name !== "string" || name.trim() === "") problems.push(`families[${index}]: name must not be empty.`);
+    if (typeof color !== "string" || !HEX_COLOR.test(color)) problems.push(`families[${index}]: color must be a hex color.`);
+    if (!Array.isArray(tags)) {
+      problems.push(`families[${index}]: tags must be a list.`);
+      return;
+    }
+    for (const tag of tags as unknown[]) {
+      if (typeof tag !== "string" || tag === "" || tag !== tag.toLowerCase().replace(/\s+/g, " ").trim()) {
+        problems.push(`families[${index}]: a tag is not normalized text.`);
+        continue;
+      }
+      const owner = owners.get(tag);
+      if (owner === undefined) owners.set(tag, index);
+      else problems.push(`tag "${tag}" is ${owner === index ? "listed more than once" : "in two families"}.`);
+    }
+  });
+  return problems;
+}

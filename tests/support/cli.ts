@@ -147,6 +147,16 @@ export function runResolve(env: Record<string, string | undefined> = {}, args: s
   return runAsync("resolve-items", args, env);
 }
 
+/** Runs fetch-tags. Always asynchronous, for the same reason as runResolve. */
+export function runFetchTags(env: Record<string, string | undefined> = {}, args: string[] = []): Promise<CliResult> {
+  return runAsync("fetch-tags", args, env);
+}
+
+/** Runs propose-families. It reaches no network, so it may block. */
+export function runProposeFamilies(args: string[] = [], env: Record<string, string | undefined> = {}): CliResult {
+  return run("propose-families", args, env);
+}
+
 /** Same as runResolve, but hands back the running command, so a test can stop it part way. */
 export function startResolve(env: Record<string, string | undefined> = {}, args: string[] = []): Running {
   return start("resolve-items", args, env);
