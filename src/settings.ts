@@ -193,8 +193,6 @@ export const TAGS_WRITE_BATCH = 200;
 /** `propose-families` aims at about this many families. */
 export const FAMILIES_DEFAULT_COUNT = 15;
 
-/** `--families` may name at most this many. Two digits keep the slugs in order. */
-export const FAMILIES_MAX_COUNT = 99;
 
 /** A tag used by fewer artists than this takes no part in the proposal: it shares no artist with another tag, so it says nothing about grouping. */
 export const FAMILIES_MIN_TAG_ARTISTS = 2;
@@ -228,17 +226,30 @@ export const SELECTED_DOT_COLORS = ["#b4380a", "#ff8a4c"] as const;
 /** The least contrast a family color must have against each page background: 3:1, the WCAG 2 figure for graphics. */
 export const FAMILIES_MIN_CONTRAST = 3;
 
-/** The saturation of every placeholder family color. */
-export const FAMILIES_COLOR_SATURATION = 0.62;
+/**
+ * Every two family colors keep at least this distance apart (CIE76, see `colorDistance`). The check of a written file
+ * refuses a pair closer than this.
+ */
+export const FAMILIES_MIN_COLOR_DISTANCE = 15;
 
 /**
- * The relative luminance of every placeholder family color. About 0.17 gives close to 4:1 against both pages
- * (the light page has 0.83, the dark 0.006), so each color clears 3:1 on both with room to spare.
+ * The palette is built with a margin: a color joins it only when it is at least this far from every color already in it.
+ * The margin keeps rounding to a hex code, and a hand edit of a few steps, from crossing FAMILIES_MIN_COLOR_DISTANCE.
  */
-export const FAMILIES_COLOR_LUMINANCE = 0.17;
+export const FAMILIES_PALETTE_DISTANCE = 18;
 
-/** The golden angle, in degrees. Stepping the hue by it keeps neighbors apart however many families there are. */
-export const FAMILIES_HUE_STEP = 137.508;
+/**
+ * The relative luminances a placeholder color may have. The light page has 0.83 and the dark 0.006, so 0.14 to 0.21 gives
+ * between 3.4:1 and 4.6:1 on each, over the 3:1 line. Three levels, with the saturations and hues below, make the
+ * candidates the palette is picked from.
+ */
+export const FAMILIES_COLOR_LUMINANCES = [0.17, 0.14, 0.21] as const;
+
+/** The saturations of the candidates. */
+export const FAMILIES_COLOR_SATURATIONS = [0.62, 0.9, 0.38] as const;
+
+/** The candidate hues are this many degrees apart. */
+export const FAMILIES_HUE_STEP = 15;
 
 /** A placeholder hue within this many degrees of the selected-dot orange is skipped. */
 export const FAMILIES_ORANGE_CLEARANCE = 28;

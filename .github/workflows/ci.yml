@@ -52,6 +52,7 @@ jobs:
           version: 3.0.0
 
       - name: Start local Supabase
+        id: supabase_start
         # The output goes to a file, because it prints keys. On failure, show the
         # last 50 lines with every line that could hold a key, token or secret removed.
         run: |
@@ -68,11 +69,17 @@ jobs:
         run: npm run lint
 
       - name: Test
+        # The tests that compare this repository's copies with the site's own files (page colors, the shared validation
+        # cases) read the clone made above. Without it they skip, and drift goes unseen.
+        env:
+          HANNA_FM_PATH: ${{ runner.temp }}/hanna-fm
         run: npm test
 
       - name: Build
         run: npm run build
 
       - name: Stop local Supabase
-        if: always()
+        # Not when the start step was skipped: then the CLI was never installed, and this step would fail with exit 127
+        # and bury the error that stopped the job.
+        if: ${{ always() && steps.supabase_start.outcome != 'skipped' }}
         run: supabase stop --no-backup

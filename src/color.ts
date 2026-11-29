@@ -79,3 +79,27 @@ export function colorWithLuminance(hue: number, saturation: number, target: numb
   }
   return hslToHex(hue, saturation, (low + high) / 2);
 }
+
+/** A color in CIELAB (D65 white point): lightness 0 to 100, and two axes of hue and chroma. */
+function toLab(color: string): [number, number, number] {
+  const [red, green, blue] = parseHexColor(color).map((channel) => {
+    const value = channel / 255;
+    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+  }) as [number, number, number];
+  const x = (0.4124564 * red + 0.3575761 * green + 0.1804375 * blue) / 0.95047;
+  const y = 0.2126729 * red + 0.7151522 * green + 0.072175 * blue;
+  const z = (0.0193339 * red + 0.119192 * green + 0.9503041 * blue) / 1.08883;
+  const f = (t: number): number => (t > 216 / 24389 ? Math.cbrt(t) : ((24389 / 27) * t + 16) / 116);
+  return [116 * f(y) - 16, 500 * (f(x) - f(y)), 200 * (f(y) - f(z))];
+}
+
+/**
+ * How far apart two colors look: the straight distance between them in CIELAB (CIE76). 0 is the same color, and black to
+ * white is 100. About 2 is the least a trained eye sees. Two colors under about 15 are easy to mistake for each other in a
+ * small dot, which is why a family color keeps FAMILIES_MIN_COLOR_DISTANCE from every other.
+ */
+export function colorDistance(a: string, b: string): number {
+  const [l1, a1, b1] = toLab(a);
+  const [l2, a2, b2] = toLab(b);
+  return Math.hypot(l1 - l2, a1 - a2, b1 - b2);
+}

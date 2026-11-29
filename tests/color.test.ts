@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { colorWithLuminance, contrastRatio, hexToHue, hslToHex, hueDistance, parseHexColor, relativeLuminance } from "../src/color.ts";
+import { colorDistance, colorWithLuminance, contrastRatio, hexToHue, hslToHex, hueDistance, parseHexColor, relativeLuminance } from "../src/color.ts";
 import { PAGE_BACKGROUNDS, SELECTED_DOT_COLORS } from "../src/settings.ts";
 
 describe("parseHexColor", () => {
@@ -48,6 +48,27 @@ describe("hexToHue, hslToHex and hueDistance", () => {
   });
 });
 
+describe("colorDistance (CIE76, the distance between two colors in CIELAB)", () => {
+  it("is 0 for one color, and 100 between black and white", () => {
+    expect(colorDistance("#3a7bd5", "#3A7BD5")).toBe(0);
+    expect(colorDistance("#000000", "#ffffff")).toBeCloseTo(100, 1);
+  });
+
+  it("does not depend on the order, and reads #rgb", () => {
+    expect(colorDistance("#38821f", "#1f8528")).toBe(colorDistance("#1f8528", "#38821f"));
+    expect(colorDistance("#fff", "#000")).toBeCloseTo(100, 1);
+  });
+
+  it("matches the CIELAB values of pure red: L 53.24, a 80.09, b 67.20, so 53.24 from black", () => {
+    expect(colorDistance("#ff0000", "#000000")).toBeCloseTo(Math.hypot(53.24, 80.09, 67.2), 0);
+  });
+
+  it("is small for two near greens and large for green and magenta", () => {
+    expect(colorDistance("#38821f", "#1f8528")).toBeLessThan(15);
+    expect(colorDistance("#00aa00", "#aa00aa")).toBeGreaterThan(60);
+  });
+});
+
 describe("colorWithLuminance", () => {
   it.each([0, 45, 120, 200, 240, 300, 359])("finds a color of hue %i with the luminance asked for, within a tenth", (hue) => {
     const color = colorWithLuminance(hue, 0.62, 0.17);
@@ -66,11 +87,12 @@ describe("the page backgrounds and the selected-dot colors", () => {
     for (const color of SELECTED_DOT_COLORS) expect(() => parseHexColor(color)).not.toThrow();
   });
 
-  it("are the site stylesheet's own, when a site clone is at HANNA_FM_PATH", () => {
-    // The site repository owns them (src/app/globals.css, --bg and --signal). This copy must follow it.
-    const site = process.env.HANNA_FM_PATH;
-    const path = site ? join(site, "src", "app", "globals.css") : "";
-    if (!site || !existsSync(path)) return;
+  // The site repository owns them (src/app/globals.css, --bg and --signal). This copy must follow it. CI sets HANNA_FM_PATH
+  // to its clone of the site, and a path that is set but holds no stylesheet fails, so a wrong path is not taken for a pass.
+  const site = process.env.HANNA_FM_PATH;
+  it.skipIf(!site)("are the site stylesheet's own, at HANNA_FM_PATH", () => {
+    const path = join(site!, "src", "app", "globals.css");
+    expect(existsSync(path), `${path} is missing: is HANNA_FM_PATH a clone of the site?`).toBe(true);
     const css = readFileSync(path, "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
     const dark = /@media\s*\(\s*prefers-color-scheme\s*:\s*dark\s*\)\s*\{\s*:root\s*\{([^}]*)\}/.exec(css)![1]!;
     const light = /:root\s*\{([^}]*)\}/.exec(css.replace(/@media[\s\S]*$/, ""))![1]!;

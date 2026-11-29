@@ -35,7 +35,32 @@
      {
       "slug": "family-02",
       "name": "Family 01",
-      "color": "#3a7bd5",
+      "color": "#777",
+      "tags": [
+       "jazz"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "two colors far enough apart",
+   "valid": true,
+   "value": {
+    "families": [
+     {
+      "slug": "family-01",
+      "name": "Family 01",
+      "color": "#1f843c",
+      "tags": [
+       "rock",
+       "indie rock"
+      ]
+     },
+     {
+      "slug": "family-02",
+      "name": "Family 01",
+      "color": "#9c4bd5",
       "tags": [
        "jazz"
       ]
@@ -253,7 +278,7 @@
      {
       "slug": "family-01",
       "name": "Family 01",
-      "color": "#3a7bd5",
+      "color": "#777",
       "tags": [
        "jazz"
       ]
@@ -909,7 +934,7 @@
      {
       "slug": "family-02",
       "name": "Family 01",
-      "color": "#3a7bd5",
+      "color": "#777",
       "tags": [
        "rock"
       ]
@@ -933,9 +958,84 @@
      {
       "slug": "family-01",
       "name": "Family 01",
-      "color": "#3a7bd5",
+      "color": "#777",
       "tags": [
        "rock"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "two families with the same color",
+   "valid": false,
+   "value": {
+    "families": [
+     {
+      "slug": "family-01",
+      "name": "Family 01",
+      "color": "#3a7bd5",
+      "tags": [
+       "rock",
+       "indie rock"
+      ]
+     },
+     {
+      "slug": "family-02",
+      "name": "Family 01",
+      "color": "#3a7bd5",
+      "tags": [
+       "jazz"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "two colors that are nearly the same green",
+   "valid": false,
+   "value": {
+    "families": [
+     {
+      "slug": "family-01",
+      "name": "Family 01",
+      "color": "#38821f",
+      "tags": [
+       "rock",
+       "indie rock"
+      ]
+     },
+     {
+      "slug": "family-02",
+      "name": "Family 01",
+      "color": "#1f8528",
+      "tags": [
+       "jazz"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "two blues about 6 apart",
+   "valid": false,
+   "value": {
+    "families": [
+     {
+      "slug": "family-01",
+      "name": "Family 01",
+      "color": "#3a7bd5",
+      "tags": [
+       "rock",
+       "indie rock"
+      ]
+     },
+     {
+      "slug": "family-02",
+      "name": "Family 01",
+      "color": "#3f7ccc",
+      "tags": [
+       "jazz"
       ]
      }
     ]
