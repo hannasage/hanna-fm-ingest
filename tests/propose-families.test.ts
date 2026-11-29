@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { problemsIn } from "../src/families.ts";
+import { placeholderColorCount, problemsIn } from "../src/families.ts";
 import { FAMILIES_DEFAULT_COUNT, FAMILIES_DEFAULT_OUT } from "../src/settings.ts";
 import { counts, runProposeFamilies } from "./support/cli.ts";
 import { clearTables } from "./support/data.ts";
@@ -167,6 +167,13 @@ describe("propose-families", () => {
     const result = runProposeFamilies(args);
     expect(result.status, result.output).toBe(2);
     expect(result.stderr).toMatch(/Usage: propose-families/);
+  });
+
+  it("refuses more families than there are colors that can be kept apart, and says how many that is", () => {
+    const count = placeholderColorCount();
+    const result = runProposeFamilies(["--families", String(count + 1)]);
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain(`1 to ${count}`);
   });
 
   it("exits 2 without the database settings", () => {

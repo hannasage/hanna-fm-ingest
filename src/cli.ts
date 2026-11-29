@@ -11,7 +11,7 @@ import { finishedRecord, recordRun, stoppedRecord } from "./run-record.ts";
 import { checkState, setState, STATE_MESSAGES } from "./set-state.ts";
 import { formatResolveReport, resolveItems, emptyResolveCounts } from "./resolve-items.ts";
 import { emptyTagCounts, fetchArtistTags, formatTagReport } from "./fetch-tags.ts";
-import { formatFamiliesFile, formatFamiliesReport, problemsIn, proposeFamilies } from "./families.ts";
+import { formatFamiliesFile, formatFamiliesReport, placeholderColorCount, problemsIn, proposeFamilies } from "./families.ts";
 import { loadTagUse } from "./tag-store.ts";
 import { existsSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve as resolvePath } from "node:path";
@@ -19,7 +19,6 @@ import {
   DEFAULT_MB_API_BASE,
   FAMILIES_DEFAULT_COUNT,
   FAMILIES_DEFAULT_OUT,
-  FAMILIES_MAX_COUNT,
   FAMILIES_MIN_TAG_ARTISTS,
   LOGIN_SCOPES,
   LOGIN_TIMEOUT_MS,
@@ -55,7 +54,7 @@ const FAMILIES_USAGE = [
   `Usage: propose-families [--out PATH] [--families N] [--force]`,
   "  Groups the stored tags by how often they share artists, and writes a draft genre families file.",
   `  --out PATH      where to write it (default ${FAMILIES_DEFAULT_OUT}). An existing file is never replaced without --force.`,
-  `  --families N    how many families to aim for, 1 to ${FAMILIES_MAX_COUNT} (default ${FAMILIES_DEFAULT_COUNT})`,
+  `  --families N    how many families to aim for, 1 to ${placeholderColorCount()}, the most that can have colors kept apart (default ${FAMILIES_DEFAULT_COUNT})`,
   "  --force         replace the file at PATH if it exists",
   "  Reads SUPABASE_URL and SUPABASE_SECRET_KEY. Exit codes: 0 written, 1 nothing written, 2 bad setting or argument.",
 ].join("\n");
@@ -438,8 +437,8 @@ function familiesFlags(args: string[]): { out: string; count: number; force: boo
     } else if (arg === "--families") {
       const value = args[index + 1];
       index += 1;
-      if (value === undefined || !/^[1-9]\d*$/.test(value) || Number(value) > FAMILIES_MAX_COUNT) {
-        fail(`--families needs a whole number from 1 to ${FAMILIES_MAX_COUNT}.\n${FAMILIES_USAGE}`, 2);
+      if (value === undefined || !/^[1-9]\d*$/.test(value) || Number(value) > placeholderColorCount()) {
+        fail(`--families needs a whole number from 1 to ${placeholderColorCount()}, the most families that can have colors kept apart.\n${FAMILIES_USAGE}`, 2);
       }
       count = Number(value);
     } else {

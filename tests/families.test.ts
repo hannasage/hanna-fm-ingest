@@ -5,11 +5,21 @@ import {
   formatFamiliesFile,
   formatFamiliesReport,
   placeholderColor,
+  placeholderColorCount,
   problemsIn,
   proposeFamilies,
   type FamiliesFile,
 } from "../src/families.ts";
-import { FAMILIES_DEFAULT_COUNT, FAMILIES_MIN_FAMILY_TAGS, FAMILIES_MIN_TAG_ARTISTS } from "../src/settings.ts";
+import { colorDistance, contrastRatio, hexToHue, hueDistance } from "../src/color.ts";
+import {
+  FAMILIES_DEFAULT_COUNT,
+  FAMILIES_MIN_COLOR_DISTANCE,
+  FAMILIES_MIN_CONTRAST,
+  FAMILIES_MIN_FAMILY_TAGS,
+  FAMILIES_MIN_TAG_ARTISTS,
+  PAGE_BACKGROUNDS,
+  SELECTED_DOT_COLORS,
+} from "../src/settings.ts";
 import { readTagFixture, useOf } from "./support/tag-fixture.ts";
 
 const fixture = readTagFixture();
@@ -97,6 +107,15 @@ describe("proposeFamilies options and edges", () => {
     expect(proposeFamilies(use, { count: 1 }).file.families).toHaveLength(1);
     const tiny = new Map([["a", new Set([1, 2])], ["b", new Set([3, 4])]]);
     expect(proposeFamilies(tiny, { count: 15 }).file.families).toHaveLength(2);
+  });
+
+  it("never makes more families than there are colors that can be kept apart", () => {
+    const { file } = proposeFamilies(use, { count: placeholderColorCount() + 40 });
+    expect(file.families.length).toBeLessThanOrEqual(placeholderColorCount());
+    const colors = file.families.map((family) => family.color);
+    colors.forEach((first, index) => {
+      for (const second of colors.slice(index + 1)) expect(colorDistance(first, second)).toBeGreaterThanOrEqual(15);
+    });
   });
 
   it("with one family, holds only the tags that share artists with it, and counts the rest as unassigned", () => {
@@ -245,17 +264,54 @@ describe("formatFamiliesReport", () => {
 });
 
 describe("placeholderColor", () => {
-  it("gives the same color each time, and a different one for each of the first hundred", () => {
-    const colors = Array.from({ length: 100 }, (_, index) => placeholderColor(index));
-    expect(colors).toEqual(Array.from({ length: 100 }, (_, index) => placeholderColor(index)));
-    expect(new Set(colors).size).toBe(100);
+  const count = placeholderColorCount();
+  const colors = Array.from({ length: count }, (_, index) => placeholderColor(index));
+
+  it("has colors for at least the fifteen families asked for by default", () => {
+    expect(count).toBeGreaterThanOrEqual(FAMILIES_DEFAULT_COUNT);
+  });
+
+  it("gives the same color each time, and a different one for each", () => {
+    expect(colors).toEqual(Array.from({ length: count }, (_, index) => placeholderColor(index)));
+    expect(new Set(colors).size).toBe(count);
     for (const color of colors) expect(color).toMatch(/^#[0-9a-f]{6}$/);
   });
 
+  it("reaches 3:1 on the light and the dark page, for every color", () => {
+    expect(FAMILIES_MIN_CONTRAST).toBe(3);
+    colors.forEach((color, index) => {
+      expect(contrastRatio(color, PAGE_BACKGROUNDS.light), `${index} on the light page`).toBeGreaterThanOrEqual(3);
+      expect(contrastRatio(color, PAGE_BACKGROUNDS.dark), `${index} on the dark page`).toBeGreaterThanOrEqual(3);
+    });
+  });
+
+  it("keeps every pair of colors at least FAMILIES_MIN_COLOR_DISTANCE apart (CIE76), so none can be mistaken for another", () => {
+    expect(FAMILIES_MIN_COLOR_DISTANCE).toBe(15);
+    colors.forEach((first, index) => {
+      for (const second of colors.slice(index + 1)) {
+        expect(colorDistance(first, second), `${first} and ${second}`).toBeGreaterThanOrEqual(15);
+      }
+    });
+  });
+
+  it("keeps every color away from the selected-dot orange, in hue", () => {
+    for (const color of colors) {
+      for (const signal of SELECTED_DOT_COLORS) expect(hueDistance(hexToHue(color), hexToHue(signal)), color).toBeGreaterThanOrEqual(25);
+    }
+  });
+
+  it("refuses a color beyond the ones that can be kept apart, instead of making one that looks like another", () => {
+    expect(() => placeholderColor(count)).toThrow(RangeError);
+    expect(() => placeholderColor(count)).toThrow(new RegExp(`${count}`));
+    expect(() => placeholderColor(-1)).toThrow(RangeError);
+  });
+
   it("keeps the first three colors fixed, so a draft never changes by accident", () => {
-    expect([0, 1, 2].map(placeholderColor)).toEqual(["#c24747", "#47c26b", "#8f47c2"]);
+    expect([0, 1, 2].map(placeholderColor)).toEqual(FIRST_THREE);
   });
 });
+
+const FIRST_THREE = ["#77771c", "#8f29f4", "#f32457"];
 
 describe("problemsIn", () => {
   // The same cases run in the site repository, against its own validator. Keep the two copies identical.
@@ -268,11 +324,42 @@ describe("problemsIn", () => {
     else expect(problems.length).toBeGreaterThan(0);
   });
 
-  it("is the same file as the site repository's, when a site clone is at HANNA_FM_PATH", () => {
-    const site = process.env.HANNA_FM_PATH;
-    const other = site ? join(site, "tests", "fixtures", "family-validation-cases.fixture.json") : "";
-    if (!site || !existsSync(other)) return;
+  // CI sets HANNA_FM_PATH to its clone of the site. A run without it (a local one) skips this check, and a path that is
+  // set but holds no such file fails it, so a wrong path is never taken for a pass.
+  const site = process.env.HANNA_FM_PATH;
+  it.skipIf(!site)("is the same file as the site repository's, at HANNA_FM_PATH", () => {
+    const other = join(site!, "tests", "fixtures", "family-validation-cases.fixture.json");
+    expect(existsSync(other), `${other} is missing: is HANNA_FM_PATH a clone of the site on a branch that has the shared cases?`).toBe(true);
     expect(readFileSync(other, "utf8")).toBe(readFileSync(path, "utf8"));
+  });
+
+  it("names the family, the color, the ratio and the page when a color is under 3:1", () => {
+    const family = { slug: "family-07", name: "Family 07", color: "#c0c0c0", tags: ["a"] };
+    const problems = problemsIn({ families: [family] });
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toContain("family-07");
+    expect(problems[0]).toContain("#c0c0c0");
+    expect(problems[0]).toMatch(/\d\.\d\d:1/);
+    expect(problems[0]).toMatch(/light/);
+    expect(problems[0]).toContain(PAGE_BACKGROUNDS.light);
+    expect(problemsIn({ families: [{ ...family, color: "#222222" }] })[0]).toMatch(/dark/);
+  });
+
+  it("names both families, both colors and the distance when two colors are too alike", () => {
+    const base = { name: "x", tags: [] as string[] };
+    const problems = problemsIn({
+      families: [
+        { ...base, slug: "family-06", color: "#38821f" },
+        { ...base, slug: "family-13", color: "#1f8528" },
+      ],
+    });
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toContain("family-06");
+    expect(problems[0]).toContain("family-13");
+    expect(problems[0]).toContain("#38821f");
+    expect(problems[0]).toContain("#1f8528");
+    expect(problems[0]).toMatch(/\d+\.\d/);
+    expect(problems[0]).toContain("15");
   });
 
   it("names the problem in plain words", () => {

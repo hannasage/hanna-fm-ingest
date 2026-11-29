@@ -1,5 +1,15 @@
+import { colorDistance, colorWithLuminance, contrastRatio, hexToHue, hueDistance } from "./color.ts";
 import {
   FAMILIES_ANCHOR_MAX_OVERLAP,
+  FAMILIES_COLOR_LUMINANCES,
+  FAMILIES_COLOR_SATURATIONS,
+  FAMILIES_HUE_STEP,
+  FAMILIES_MIN_COLOR_DISTANCE,
+  FAMILIES_MIN_CONTRAST,
+  FAMILIES_PALETTE_DISTANCE,
+  FAMILIES_ORANGE_CLEARANCE,
+  PAGE_BACKGROUNDS,
+  SELECTED_DOT_COLORS,
   FAMILIES_DEFAULT_COUNT,
   FAMILIES_MIN_FAMILY_TAGS,
   FAMILIES_MIN_TAG_ARTISTS,
@@ -64,7 +74,8 @@ function jaccard(a: ReadonlySet<number>, b: ReadonlySet<number>): number {
  * Names and colors are placeholders: `Family 01` with the slug `family-01`, and a color from `placeholderColor`.
  */
 export function proposeFamilies(use: TagUse, options: ProposeOptions = {}): { file: FamiliesFile; report: ProposalReport } {
-  const count = options.count ?? FAMILIES_DEFAULT_COUNT;
+  // Never more families than there are colors that can be kept apart.
+  const count = Math.min(options.count ?? FAMILIES_DEFAULT_COUNT, placeholderColorCount());
   const minArtists = options.minArtists ?? FAMILIES_MIN_TAG_ARTISTS;
   const minFamilyTags = options.minFamilyTags ?? FAMILIES_MIN_FAMILY_TAGS;
 
@@ -170,27 +181,62 @@ export function proposeFamilies(use: TagUse, options: ProposeOptions = {}): { fi
 }
 
 /**
- * A placeholder color for the family at `index`, as `#rrggbb`. The hue steps by the golden angle, so neighbors differ
- * and any number of families stay apart. The owner replaces these by hand.
+ * The placeholder palette, built once. Candidates are every combination of a hue (every FAMILIES_HUE_STEP degrees, none
+ * within FAMILIES_ORANGE_CLEARANCE of the selected-dot orange), a saturation and a relative luminance from the settings, so
+ * each reaches 3:1 on both pages. The palette is picked from them farthest first: it starts with the first candidate, and
+ * each next color is the candidate whose nearest chosen color is farthest away (CIE76, the first in order on a tie). It
+ * stops when that distance falls under FAMILIES_PALETTE_DISTANCE. So every pair is well apart in lightness and saturation
+ * as well as hue, and the palette holds as many colors as can be kept apart, no more.
+ */
+let palette: string[] | undefined;
+
+function buildPalette(): string[] {
+  const signals = SELECTED_DOT_COLORS.map(hexToHue);
+  const candidates: string[] = [];
+  for (const luminance of FAMILIES_COLOR_LUMINANCES) {
+    for (const saturation of FAMILIES_COLOR_SATURATIONS) {
+      for (let hue = 0; hue < 360; hue += FAMILIES_HUE_STEP) {
+        if (signals.some((signal) => hueDistance(hue, signal) < FAMILIES_ORANGE_CLEARANCE)) continue;
+        const color = colorWithLuminance(hue, saturation, luminance);
+        if (!candidates.includes(color)) candidates.push(color);
+      }
+    }
+  }
+  const chosen: string[] = [candidates[0]!];
+  for (;;) {
+    let best = -1;
+    let bestGap = FAMILIES_PALETTE_DISTANCE;
+    candidates.forEach((candidate, position) => {
+      const gap = Math.min(...chosen.map((color) => colorDistance(candidate, color)));
+      if (gap > bestGap || (gap === bestGap && best < 0)) {
+        best = position;
+        bestGap = gap;
+      }
+    });
+    if (best < 0) return chosen;
+    chosen.push(candidates[best]!);
+  }
+}
+
+/** How many placeholder colors there are: the most families that can have colors kept apart. */
+export function placeholderColorCount(): number {
+  palette ??= buildPalette();
+  return palette.length;
+}
+
+/**
+ * A placeholder color for the family at `index`, as `#rrggbb`. Every color reaches 3:1 against both page backgrounds,
+ * keeps FAMILIES_ORANGE_CLEARANCE degrees of hue from the selected-dot orange, and is at least FAMILIES_PALETTE_DISTANCE
+ * from every other color. Past `placeholderColorCount()` there is no such color, so it throws a RangeError rather than make
+ * one that looks like another. The owner replaces these by hand.
  */
 export function placeholderColor(index: number): string {
-  const hue = (index * 137.508) % 360;
-  const saturation = 0.5;
-  const lightness = 0.52;
-  const chroma = (1 - Math.abs(2 * lightness - 1)) * saturation;
-  const part = chroma * (1 - Math.abs(((hue / 60) % 2) - 1));
-  const match = lightness - chroma / 2;
-  const sector = Math.floor(hue / 60);
-  const [r, g, b] = [
-    [chroma, part, 0],
-    [part, chroma, 0],
-    [0, chroma, part],
-    [0, part, chroma],
-    [part, 0, chroma],
-    [chroma, 0, part],
-  ][sector]!;
-  const hex = (value: number): string => Math.round((value + match) * 255).toString(16).padStart(2, "0");
-  return `#${hex(r!)}${hex(g!)}${hex(b!)}`;
+  palette ??= buildPalette();
+  const color = Number.isInteger(index) && index >= 0 ? palette[index] : undefined;
+  if (color === undefined) {
+    throw new RangeError(`Only ${palette.length} family colors can be kept apart, so there is no color for family ${index + 1}. Ask for ${palette.length} families or fewer.`);
+  }
+  return color;
 }
 
 /** The file as it is written: two-space indents, keys in a fixed order, one newline at the end. */
@@ -225,7 +271,8 @@ const isRecord = (value: unknown): value is Record<string, unknown> => typeof va
  *
  * The rules: an object with a non-empty `families` list; each family an object with only the keys slug, name, color and
  * tags; a unique slug of lower case letters and digits with single hyphens; a name that is not blank; a hex color (`#rgb`
- * or `#rrggbb`); a list of tags, each text that is already normalized (`normalizeTag`), not empty, at most
+ * or `#rrggbb`) that reaches FAMILIES_MIN_CONTRAST (3:1) against both PAGE_BACKGROUNDS and is at least FAMILIES_MIN_COLOR_DISTANCE
+ * (CIE76) from every other family's color; a list of tags, each text that is already normalized (`normalizeTag`), not empty, at most
  * TAG_MAX_LENGTH characters, and in one family only, once.
  */
 export function problemsIn(value: unknown): string[] {
@@ -234,6 +281,8 @@ export function problemsIn(value: unknown): string[] {
   const problems: string[] = [];
   const slugs = new Set<string>();
   const owners = new Map<string, number>();
+  /** The colors seen so far, with the name each family goes by in a message. */
+  const seenColors: { who: string; color: string }[] = [];
   value.families.forEach((entry: unknown, index) => {
     if (!isRecord(entry)) {
       problems.push(`families[${index}]: a family must be an object.`);
@@ -246,6 +295,27 @@ export function problemsIn(value: unknown): string[] {
     else slugs.add(slug);
     if (typeof name !== "string" || name.trim() === "") problems.push(`families[${index}]: name must not be empty.`);
     if (typeof color !== "string" || !HEX_COLOR.test(color)) problems.push(`families[${index}]: color must be a hex color.`);
+    else {
+      const who = typeof slug === "string" ? slug : `families[${index}]`;
+      for (const other of seenColors) {
+        const apart = colorDistance(color, other.color);
+        if (apart < FAMILIES_MIN_COLOR_DISTANCE) {
+          problems.push(
+            `${other.who} (${other.color}) and ${who} (${color}) are ${(Math.floor(apart * 10) / 10).toFixed(1)} apart, and ${FAMILIES_MIN_COLOR_DISTANCE} is the least that keeps two colors easy to tell apart.`,
+          );
+        }
+      }
+      seenColors.push({ who, color });
+      for (const theme of ["light", "dark"] as const) {
+        const ratio = contrastRatio(color, PAGE_BACKGROUNDS[theme]);
+        // Rounded down, so a color just under the line never shows as "3.00:1".
+        if (ratio < FAMILIES_MIN_CONTRAST) {
+          problems.push(
+            `${who}: color ${color} has a contrast of ${(Math.floor(ratio * 100) / 100).toFixed(2)}:1 against the ${theme} page background ${PAGE_BACKGROUNDS[theme]}, and ${FAMILIES_MIN_CONTRAST}:1 is needed.`,
+          );
+        }
+      }
+    }
     if (!Array.isArray(tags)) {
       problems.push(`families[${index}]: tags must be a list.`);
       return;
